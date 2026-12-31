@@ -81,6 +81,19 @@ public sealed class RomSet
         if (!string.IsNullOrWhiteSpace(env))
             candidates.Add(env);
         candidates.Add(AppContext.BaseDirectory);
+        // A single-file application that extracts itself has its base directory in a temporary folder:
+        // the ROM images are beside the executable file.
+        try
+        {
+            var exe = System.Diagnostics.Process.GetCurrentProcess().MainModule?.FileName;
+            var exeDir = exe is null ? null : Path.GetDirectoryName(exe);
+            if (!string.IsNullOrEmpty(exeDir))
+                candidates.Add(exeDir!);
+        }
+        catch (Exception)
+        {
+            // Not available on this platform (browser).
+        }
         candidates.Add(System.IO.Directory.GetCurrentDirectory());
 
         foreach (var start in candidates)
