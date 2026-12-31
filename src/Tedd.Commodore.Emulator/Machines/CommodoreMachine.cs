@@ -21,9 +21,19 @@ public enum MachineModel
 }
 
 /// <summary>
+/// Decides, before every system cycle of <see cref="CommodoreMachine.RunFrame(ExecutionGuard)"/>, whether the
+/// machine stops there: a debugger's breakpoints, cycle limits and raster conditions.
+/// </summary>
+public abstract class ExecutionGuard
+{
+    /// <summary>Called before each system cycle. Returning true stops the machine before that cycle runs.</summary>
+    public abstract bool BeforeCycle();
+}
+
+/// <summary>
 /// What the Commodore 64 and 128 have in common, as seen by the hosting layer and the tools: the 6502-family
 /// CPU, VIC-II, two CIAs, the SID, keyboard, joysticks, the IEC bus with an optional 1541, the one-cycle
-/// <see cref="Clock"/> / <see cref="RunFrame"/> stepping, typing through the KERNAL keyboard buffer, disk
+/// <see cref="Clock"/> / <see cref="RunFrame()"/> stepping, typing through the KERNAL keyboard buffer, disk
 /// autostart and program injection. Everything machine specific (the memory map, the boot ROMs, the C128's
 /// second CPU and second video chip) lives in <see cref="C64.C64"/> and <see cref="C128.C128"/>.
 /// </summary>
@@ -89,7 +99,7 @@ public abstract class CommodoreMachine
     /// <summary>True when <see cref="ClockScalingMode.CpuOnly"/> custom frequency scaling differs from 1x.</summary>
     protected bool IsCpuFrequencyScaled { get; private set; }
 
-    /// <summary>Set by the VIC at the end of its last cycle; <see cref="RunFrame"/> runs until it is.</summary>
+    /// <summary>Set by the VIC at the end of its last cycle; <see cref="RunFrame()"/> runs until it is.</summary>
     protected bool FrameDone;
 
     public abstract MachineModel Model { get; }
@@ -272,13 +282,37 @@ public abstract class CommodoreMachine
     {
         FrameDone = false;
         int n = RunFrameCycles();
+        FrameDone = false;
         Frames++;
         ServiceTypeAhead();
         ServiceAutostart();
         return n;
     }
 
-    /// <summary>Inner per-cycle loop for <see cref="RunFrame"/>; sealed subclasses override to devirtualize <see cref="Clock"/>.</summary>
+    /// <summary>
+    /// <see cref="RunFrame()"/> for debuggers: runs towards the end of the current frame and asks
+    /// <paramref name="guard"/> before every cycle whether to stop. Returns true when the frame was completed (the
+    /// frame counter, the type-ahead and the autostart helper are serviced exactly as <see cref="RunFrame()"/> does)
+    /// and false when the guard stopped the machine first; the next call then carries on inside the same frame, so
+    /// nothing is counted twice. A frame that single <see cref="Clock"/> calls completed is closed by the next call.
+    /// </summary>
+    public bool RunFrame(ExecutionGuard guard)
+    {
+        if (guard is null) throw new ArgumentNullException(nameof(guard));
+        while (!FrameDone)
+        {
+            if (guard.BeforeCycle())
+                return false;
+            Clock();
+        }
+        FrameDone = false;
+        Frames++;
+        ServiceTypeAhead();
+        ServiceAutostart();
+        return true;
+    }
+
+    /// <summary>Inner per-cycle loop for <see cref="RunFrame()"/>; sealed subclasses override to devirtualize <see cref="Clock"/>.</summary>
     protected virtual int RunFrameCycles()
     {
         int n = 0;
@@ -367,8 +401,21 @@ public abstract class CommodoreMachine
 
     #region Memory access for tools
 
+    /// <summary>
+    /// Called for every CPU write that reaches the I/O area (the VIC-II, SID, colour RAM, the CIAs, the expansion
+    /// port and on a C128 the MMU and VDC), with the full address and the value, before the chip sees it. For
+    /// debuggers: a trace of SID or VIC register writes. Null costs one branch per I/O write.
+    /// </summary>
+    public abstract Action<ushort, byte>? IoWriteObserver { get; set; }
+
     /// <summary>Reads the CPU address space without side effects (for debuggers).</summary>
     public abstract byte PeekMemory(ushort address);
+
+    /// <summary>
+    /// The byte that a CPU write to this address would replace (for debuggers that show memory before and after):
+    /// the RAM under a ROM, the last value written to a write-only SID register, else <see cref="PeekMemory"/>.
+    /// </summary>
+    public abstract byte PeekWriteTarget(ushort address);
 
     /// <summary>Writes through the CPU address space, with the side effects a CPU write has (memory editors).</summary>
     public abstract void WriteMemory(ushort address, byte value);

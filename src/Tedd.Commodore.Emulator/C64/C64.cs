@@ -155,7 +155,15 @@ public sealed class C64 : CommodoreMachine
     /// <inheritdoc />
     public override void AttachExpansion(ExpansionDevice? device) => Memory.Expansion = device;
 
+    /// <inheritdoc />
+    public override Action<ushort, byte>? IoWriteObserver
+    {
+        get => Memory.IoWriteObserver;
+        set => Memory.IoWriteObserver = value;
+    }
+
     public override byte PeekMemory(ushort address) => Memory.Peek(address);
+    public override byte PeekWriteTarget(ushort address) => Memory.PeekWriteTarget(address);
     public override void WriteMemory(ushort address, byte value) => Memory.Write(address, value);
     public override byte[] Ram => Memory.Ram;
     public override byte[] ColorRam => Memory.ColorRam;

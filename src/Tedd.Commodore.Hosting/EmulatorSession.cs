@@ -177,6 +177,14 @@ public sealed class EmulatorSession
         }
     }
 
+    /// <summary>
+    /// When set, <see cref="RunFrame"/> calls this instead of <c>Machine.RunFrame()</c>: a debugger that runs the
+    /// frame itself so that it can stop at a breakpoint in the middle of it. It returns true when the frame was
+    /// completed and false when it stopped the machine, in which case the session pauses (<see cref="Paused"/>)
+    /// after presenting the partial frame.
+    /// </summary>
+    public Func<bool>? FrameStep { get; set; }
+
     /// <summary>Raised when a bound key requests a host command (reset, screenshot, pause...). The 40/80 and CAPS LOCK toggles are applied by the session first.</summary>
     public event Action<SystemCommand>? Command;
 
@@ -189,7 +197,14 @@ public sealed class EmulatorSession
     public void RunFrame()
     {
         if (Paused) return;
-        Machine.RunFrame();
+        if (FrameStep is { } step)
+        {
+            if (!step()) Paused = true;
+        }
+        else
+        {
+            Machine.RunFrame();
+        }
         _video.PresentFrame(CurrentFrame);
         int n = Machine.Audio.Read(_audioScratch);
         bool muteExtremeWholeMachine = Machine.ClockScalingMode == ClockScalingMode.WholeMachine

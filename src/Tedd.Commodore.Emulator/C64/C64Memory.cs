@@ -61,6 +61,9 @@ public sealed class C64Memory : IPagedBus, IVicMemory
     /// <summary>Optional hook invoked after non-peek hardware I/O chip reads or writes.</summary>
     internal Action? IoAccessed;
 
+    /// <summary>Optional observer of every CPU write into the I/O area (address, value), called before the chip sees it.</summary>
+    public Action<ushort, byte>? IoWriteObserver;
+
     byte[]?[] IPagedBus.ReadPages => _rd;
     int[] IPagedBus.ReadBiases => _rdBias;
     byte[]?[] IPagedBus.WritePages => _wr;
@@ -329,6 +332,20 @@ public sealed class C64Memory : IPagedBus, IVicMemory
         return v;
     }
 
+    /// <summary>
+    /// The byte that a write to this address would replace: the RAM under a ROM (a write goes to the RAM), the
+    /// last value written to a write-only SID register, else what <see cref="Peek"/> returns. For debuggers that
+    /// show memory before and after an instruction.
+    /// </summary>
+    public byte PeekWriteTarget(ushort address)
+    {
+        int page = address >> 8;
+        byte[]? arr = _wr[page];
+        if (arr is not null) return arr[_wrBias[page] + address];
+        if (Sid is not null && page is >= 0xD4 and <= 0xD7 && (address & 0x1F) < 0x19) return Sid.Peek(address & 0x1F);
+        return Peek(address);
+    }
+
     /// <summary>Reads without side effects (chip registers use Peek). For debuggers.</summary>
     public byte Peek(ushort address)
     {
@@ -450,6 +467,7 @@ public sealed class C64Memory : IPagedBus, IVicMemory
 
     private void WriteIo(ushort address, byte value)
     {
+        IoWriteObserver?.Invoke(address, value);
         switch (address >> 8)
         {
             case 0xD0: case 0xD1: case 0xD2: case 0xD3:

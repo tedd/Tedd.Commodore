@@ -266,7 +266,15 @@ public sealed class C128 : CommodoreMachine
     /// <inheritdoc />
     public override void AttachExpansion(ExpansionDevice? device) => Memory.Expansion = device;
 
+    /// <inheritdoc />
+    public override Action<ushort, byte>? IoWriteObserver
+    {
+        get => Memory.IoWriteObserver;
+        set => Memory.IoWriteObserver = value;
+    }
+
     public override byte PeekMemory(ushort address) => Memory.Peek(address);
+    public override byte PeekWriteTarget(ushort address) => Memory.PeekWriteTarget(address);
     public override void WriteMemory(ushort address, byte value) => Memory.Write(address, value);
     /// <summary>Both RAM banks: bank 0 at 0..$FFFF, bank 1 at $10000..$1FFFF.</summary>
     public override byte[] Ram => Memory.Ram;

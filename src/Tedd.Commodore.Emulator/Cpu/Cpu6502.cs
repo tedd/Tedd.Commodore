@@ -58,6 +58,13 @@ public sealed partial class Cpu6502
     /// </summary>
     public MemoryAccessTracker? AccessTracker;
 
+    /// <summary>
+    /// When set, the monitor is told about the start of every instruction and about every bus read and write
+    /// (a debugger's trace, watchpoints and cycle profile), and the multi-instruction fast paths stay off so that
+    /// nothing is skipped. Leaving it null costs one predictable branch per bus cycle and per instruction.
+    /// </summary>
+    public CpuMonitor? Monitor;
+
     // Architectural registers
     public byte A;
     public byte X;
@@ -144,6 +151,20 @@ public sealed partial class Cpu6502
     /// <summary>True if an IRQ or NMI sequence will start at the next instruction boundary.</summary>
     public bool InterruptPending => _irqTake || _nmiTake;
 
+    /// <summary>True if the sequence that starts at the next instruction boundary is the NMI one.</summary>
+    public bool NmiPending => _nmiTake;
+
+    /// <summary>
+    /// Tells the CPU that memory it may have compiled was changed behind its back (a debugger or loader writing
+    /// RAM directly instead of through the CPU's own bus writes): any natively compiled code is thrown away.
+    /// </summary>
+    public void InvalidateCode()
+    {
+#if NET5_0_OR_GREATER
+        InvalidateAllJit();
+#endif
+    }
+
     /// <summary>
     /// Performs a reset: loads PC from the reset vector, sets I, S = $FD. Takes effect immediately
     /// (the 7 cycle reset sequence of the real chip is not modelled cycle by cycle).
@@ -212,6 +233,7 @@ public sealed partial class Cpu6502
                 _nmiTake = false;
                 _irqTake = false;
                 _servicingNmi = true;
+                Monitor?.OnInstruction(this, CpuMonitor.NmiEntry);
                 Read(PC);
                 _currentIdx = NmiSequence;
             }
@@ -219,11 +241,13 @@ public sealed partial class Cpu6502
             {
                 _irqTake = false;
                 _servicingNmi = false;
+                Monitor?.OnInstruction(this, CpuMonitor.IrqEntry);
                 Read(PC);
                 _currentIdx = IrqSequence;
             }
             else
             {
+                Monitor?.OnInstruction(this, CpuMonitor.Opcode);
                 _opcode = Read(PC++);
                 _currentIdx = _opcode;
             }
@@ -280,6 +304,12 @@ public sealed partial class Cpu6502
     private byte Read(ushort address)
     {
         AccessTracker?.Read(address);
+        if (Monitor is { } monitor)
+        {
+            byte value = _bus.Read(address);
+            monitor.OnRead(address, value);
+            return value;
+        }
         return _bus.Read(address);
     }
 
@@ -291,6 +321,7 @@ public sealed partial class Cpu6502
             InvalidateJitPage(address >> 8);
 #endif
         AccessTracker?.Write(address);
+        Monitor?.OnWrite(address, value);
         _bus.Write(address, value);
     }
 

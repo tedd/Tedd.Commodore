@@ -106,7 +106,7 @@ public sealed partial class Cpu6502
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool CanEnterFastBurst()
     {
-        if (_pagedBus is null || AccessTracker is not null || !_fetch || !Rdy || Jammed || _burstExitRequested)
+        if (_pagedBus is null || AccessTracker is not null || Monitor is not null || !_fetch || !Rdy || Jammed || _burstExitRequested)
             return false;
         if (Nmi && !_nmiLinePrev)
             return false;
