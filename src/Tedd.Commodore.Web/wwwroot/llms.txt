@@ -36,6 +36,11 @@ follows, then read the guide.
 - Sound and video: `io_trace` (cycle-stamped SID / VIC-II / CIA register writes), `sprite_get`, `sprite_set`,
   `charset_get`, `charset_set`, `chip_set`.
 - Input: `type_text`, `key`, `joystick`, `machine_load` (.prg, .d64, .crt).
+- Save states: `state` (save, load, list, drop; in memory or as a file).
+- Make media: `file_create` writes `.prg`, `.d64`, `.t64` and `.crt` (8K / 16K cartridge) from source, memory or bytes.
+- No ROM images are necessary for machine code that uses no ROM routine: start with `c64dev mcp --no-roms`.
+- Example project made with these tools (game source, build pipeline, manual for agents):
+  https://github.com/tedd/Tedd.KernalCity
 
 ## Documents
 

@@ -105,6 +105,8 @@ claude mcp add c128dev -- c64dev mcp --machine c128</code></pre>
         <tr><td><code>charset_get</code>, <code>charset_set</code></td><td>The character set in use; copy it to RAM and change characters.</td></tr>
         <tr><td><code>screenshot</code>, <code>screen_text</code></td><td>The picture as PNG; the text screen as text.</td></tr>
         <tr><td><code>type_text</code>, <code>key</code>, <code>joystick</code></td><td>Keyboard and joystick input.</td></tr>
+        <tr><td><code>state</code></td><td>Save and load a snapshot of the complete machine (save state), in memory or as a file.</td></tr>
+        <tr><td><code>file_create</code></td><td>Write a program file (<code>.prg</code>), a disk image (<code>.d64</code>), a tape container (<code>.t64</code>) or a cartridge (<code>.crt</code>) from source, memory or bytes.</td></tr>
         <tr><td><code>clock_set</code>, <code>pause</code>, <code>resume</code>, <code>wait_for_stop</code></td><td>PAL/NTSC, custom CPU frequency, control of a live machine.</td></tr>
     </table>
 

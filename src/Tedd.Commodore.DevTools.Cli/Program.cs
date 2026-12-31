@@ -35,6 +35,8 @@ internal static class Program
           --80                 C128: boot on the 80-column screen
           --load <file>        Load a .prg/.t64/.d64/.crt after boot (--no-run: do not start it)
           --no-boot            Do not run to the BASIC READY prompt first
+          --no-roms            C64 with empty ROMs (no ROM images necessary): for machine code that uses no ROM
+                               routine and for build scripts (assemble, file_create). Implies --no-boot, --no-drive
           --out <directory>    call/script: save returned images here as PNG
 
         ROM images: the C64 needs basic, kernal and chargen (8192 + 8192 + 4096 bytes); original Commodore ROMs,
@@ -45,7 +47,7 @@ internal static class Program
     {
         public string Machine = "c64";
         public string? Roms;
-        public bool Ntsc, NoDrive, Columns80, NoBoot, NoRun;
+        public bool Ntsc, NoDrive, Columns80, NoBoot, NoRun, NoRoms;
         public string? Load, Out;
         public int Port = 6464;
         public readonly List<string> Positional = new();
@@ -141,6 +143,7 @@ internal static class Program
                 case "--no-drive": o.NoDrive = true; break;
                 case "--80": o.Columns80 = true; break;
                 case "--no-boot": o.NoBoot = true; break;
+                case "--no-roms": o.NoRoms = o.NoBoot = o.NoDrive = true; break;
                 case "--no-run": o.NoRun = true; break;
                 case "--load": o.Load = Next(args); break;
                 case "--out": o.Out = Next(args); break;
@@ -164,7 +167,13 @@ internal static class Program
     {
         EmulatorSession session;
         string home = DefaultRomDirectory();
-        if (options.Machine == "c128")
+        if (options.NoRoms)
+        {
+            if (options.Machine == "c128") throw new ArgumentException("--no-roms is for the C64 only.");
+            if (options.Roms is not null) throw new ArgumentException("Give --roms or --no-roms, not the two.");
+            session = new EmulatorSession(EmptyRoms(), attachDrive: false);
+        }
+        else if (options.Machine == "c128")
         {
             C128RomSet? roms = options.Roms is not null ? C128RomSet.Load(options.Roms)
                 : C128RomSet.TryLoadDefault() ?? (C128RomSet.HasRoms(home) ? C128RomSet.Load(home) : null);
@@ -176,7 +185,7 @@ internal static class Program
         {
             RomSet? roms = options.Roms is not null ? RomSet.Load(options.Roms) : RomSet.TryLoadDefault() ?? TryLoad(home);
             if (roms is null)
-                throw new ArgumentException($"No Commodore 64 ROM images found. Run 'c64dev fetch-openroms' to download the free OpenROMs into {home}, or put basic.bin, kernal.bin and chargen.bin into a directory and pass --roms <directory> (or set C64_ROMS).");
+                throw new ArgumentException($"No Commodore 64 ROM images found. Run 'c64dev fetch-openroms' to download the free OpenROMs into {home}, or put basic.bin, kernal.bin and chargen.bin into a directory and pass --roms <directory> (or set C64_ROMS). For machine code that uses no ROM routine, --no-roms starts a machine with empty ROMs.");
             session = new EmulatorSession(roms, attachDrive: !options.NoDrive);
         }
         if (options.Ntsc) session.VideoStandard = VideoStandard.Ntsc;
@@ -195,6 +204,43 @@ internal static class Program
             Console.Error.WriteLine("c64dev: " + result.Text.TrimEnd());
         }
         return host;
+    }
+
+    /// <summary>
+    /// A ROM set without Commodore code: BASIC and the character ROM are empty, and the KERNAL is a stub. Its reset
+    /// routine starts a cartridge through the vector at $8000 when the signature "CBM80" is there; if not, it
+    /// stays in a loop. Its interrupt routines return at once.
+    /// </summary>
+    private static RomSet EmptyRoms()
+    {
+        var kernal = new byte[RomSet.KernalSize];
+        byte[] reset =
+        {
+            0x78, 0xD8,                     // E000 SEI, CLD
+            0xA2, 0xFF, 0x9A,               // E002 LDX #$FF, TXS
+            0xA9, 0x2F, 0x85, 0x00,         // E005 LDA #$2F, STA $00
+            0xA9, 0x37, 0x85, 0x01,         // E009 LDA #$37, STA $01
+            0xA2, 0x04,                     // E00D LDX #4
+            0xBD, 0x04, 0x80,               // E00F LDA $8004,X
+            0xDD, 0x20, 0xE0,               // E012 CMP $E020,X
+            0xD0, 0x06,                     // E015 BNE $E01D
+            0xCA,                           // E017 DEX
+            0x10, 0xF5,                     // E018 BPL $E00F
+            0x6C, 0x00, 0x80,               // E01A JMP ($8000)
+            0x4C, 0x1D, 0xE0,               // E01D JMP $E01D
+            0xC3, 0xC2, 0xCD, 0x38, 0x30,   // E020 "CBM80"
+        };
+        reset.CopyTo(kernal, 0);
+        kernal[0x30] = 0x40;                        // E030 RTI
+        void Vector(int address, ushort target)
+        {
+            kernal[address - 0xE000] = (byte)target;
+            kernal[address - 0xE000 + 1] = (byte)(target >> 8);
+        }
+        Vector(0xFFFA, 0xE030);
+        Vector(0xFFFC, 0xE000);
+        Vector(0xFFFE, 0xE030);
+        return new RomSet(new byte[RomSet.BasicSize], kernal, new byte[RomSet.CharSize], null, "", "empty ROMs (--no-roms)");
     }
 
     private static RomSet? TryLoad(string directory)

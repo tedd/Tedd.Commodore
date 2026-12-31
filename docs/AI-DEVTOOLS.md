@@ -48,6 +48,8 @@ The machine needs ROM images. The Commodore ROMs are copyrighted and are not par
   `basic-4000.318018-04.bin`, `basic-8000.318019-04.bin`, `kernal.318020-05.bin`, `characters.390059-01.bin`), and
   also `basic.bin`, `kernal.bin`, `chargen.bin`.
 
+No ROM images at all: the option `--no-roms` (see 1.4).
+
 The search order is: `--roms`, then `C64_ROMS` / `C128_ROMS`, then the directory of the program and the current
 directory (each also with a `roms` sub-directory, and the same in their parent directories), then `~/.c64dev/roms`.
 The C128 and the 1541 disk drive need the original ROMs. `machine_status` shows which ROM files are in use.
@@ -99,7 +101,13 @@ curl -X POST http://localhost:6464/tools/screen_text -d '{}'        with "c64dev
 `call` starts a new machine each time. Use `script` (or the HTTP server) when calls must share one machine.
 
 Options of `c64dev`: `--machine c64|c128`, `--roms <dir>`, `--ntsc`, `--no-drive`, `--80` (C128: 80-column screen),
-`--load <file>` (`--no-run`), `--no-boot` (do not run to the READY prompt), `--out <dir>` (save returned images).
+`--load <file>` (`--no-run`), `--no-boot` (do not run to the READY prompt), `--out <dir>` (save returned images),
+`--no-roms` (a C64 with empty ROMs; implies `--no-boot` and `--no-drive`).
+
+`--no-roms` needs no ROM images. Use it for machine code that calls no ROM routine and does not read the character
+ROM, and in build scripts and build pipelines that only assemble and write media (`assemble`, `file_create`). The
+reset routine of this machine starts a cartridge that has the `CBM80` signature; without one the CPU stays in a
+loop until you set the program counter.
 
 ## 2. How the machine behaves
 
