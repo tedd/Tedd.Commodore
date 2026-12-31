@@ -9,6 +9,13 @@
     <RootNamespace>Tedd.Commodore.GUI</RootNamespace>
   </PropertyGroup>
 
+  <!-- Single-file publish: WPF has mixed-mode (C++/CLI) assemblies, DirectWriteForwarder.dll and System.Printing.dll.
+       These cannot start from inside the bundle (BadImageFormatException in the type initializer of
+       System.Windows.Application), so the whole content is extracted to a temporary directory at the first start. -->
+  <PropertyGroup Condition="'$(PublishSingleFile)' == 'true'">
+    <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
+  </PropertyGroup>
+
   <ItemGroup>
     <PackageReference Include="NAudio" Version="3.0.1" />
     <!-- Memory-section backed bitmap: the emulator thread writes the picture straight into the buffer WPF composites from. -->

@@ -66,7 +66,7 @@ jobs:
           dotnet-version: ${{ env.DOTNET_VERSION }}
           dotnet-quality: preview
       - name: Publish WPF front-end (self-contained, single file)
-        run: dotnet publish src/Tedd.Commodore.GUI/Tedd.Commodore.GUI.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o publish/win-x64
+        run: dotnet publish src/Tedd.Commodore.GUI/Tedd.Commodore.GUI.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:DebugType=none -o publish/win-x64
       - name: Publish SDL2 front-end (Windows)
         run: dotnet publish src/Tedd.Commodore.Sdl/Tedd.Commodore.Sdl.csproj -c Release -r win-x64 --self-contained true -p:DebugType=none -o publish/sdl-win-x64
       - name: Unity package (netstandard2.1 DLLs)
