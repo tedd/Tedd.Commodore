@@ -6,6 +6,9 @@ debugging, profiling and media creation was done with these tools.
 
 ![On foot](docs/game.png) ![In a car](docs/driving.png)
 
+The game has its own repository, with a version that runs in the browser:
+https://github.com/tedd/Tedd.KernalCity. This directory is a copy of the game source as a sample.
+
 ## The game
 
 Eight cases of cash are hidden in the yards of a city of 32 x 32 cells. Collect them all. Gang members shoot at you.
@@ -35,8 +38,9 @@ but a collision with a wall costs health. Medical kits give health back. The bot
 - Only the cells that changed since the previous frame are written to the screen.
 - People, cars and pickups are multicolour sprites in three size classes, sorted by distance (maximum seven, plus
   the weapon or the steering wheel), hidden behind walls with the depth of each column.
-- Speed on the title-to-game test path: 17 to 18 game frames per second (measured with the `FPS` counter and with
-  the `profile` tool). The first version made 12.
+- Speed: 17 to 18 game frames per second (measured with the `FPS` counter and with the `profile` tool). The first
+  version made 12.
+- The game has its own font and calls no ROM routine.
 
 ## Build
 

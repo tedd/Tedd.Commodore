@@ -3,8 +3,8 @@
 ; A character mode raycaster (extended colour mode) draws the city; people, cars and pickups are sprites.
 ; Joystick in port 2: turn, walk / drive, fire. SPACE: get into or out of a car.
 ;
-; Build: python gen.py   (writes tables.inc, city.inc, data.inc)
-;        then assemble this file (c64dev file_create, or c64asm kernalcity.asm -o kernalcity.prg)
+; Build: ./build.sh (see README.md). It runs gen.py (writes tables.inc, city.inc, data.inc, defs.inc),
+;        assembles this file and writes the media files to build/.
 
         .target c64
         .include "defs.inc"
@@ -171,15 +171,13 @@ frame_done:
 
 ; ============================================================================================== system
 sysinit:
-        ; character ROM -> codes 64..127, inverted -> 192..255 (the status rows), then all RAM + I/O
-        lda #$33
-        sta $01
+        ; the font -> codes 64..127, inverted -> 192..255 (the status rows). All RAM + I/O.
         ldx #0
--:      lda $d000,x
+-:      lda font,x
         sta CHARSET+$200,x
         eor #$ff
         sta CHARSET+$600,x
-        lda $d100,x
+        lda font+$100,x
         sta CHARSET+$300,x
         eor #$ff
         sta CHARSET+$700,x
@@ -395,15 +393,16 @@ title:
         sta $d015
         sta $d020
         sta $d021
+        lda #$40                ; the own font is at the codes 64..127 (the character ROM is not used)
         sta txtor
         lda #$1b
         sta $d011
         lda #$c8
         sta $d016
-        lda #$15
+        lda #$1e
         sta $d018
         ldx #0
--:      lda #$20
+-:      lda #$60
         sta SCREEN,x
         sta SCREEN+$100,x
         sta SCREEN+$200,x
