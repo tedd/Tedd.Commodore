@@ -290,6 +290,15 @@ public sealed class ToolArgs
     {
         text = text.Trim();
         if (text.Length == 0) return null;
+        // A sum of terms: "table+3", "$C000-1", "label+$10".
+        int op = text.LastIndexOfAny(new[] { '+', '-' });
+        if (op > 0)
+        {
+            long? left = ParseNumber(text[..op], symbols);
+            long? right = ParseNumber(text[(op + 1)..], symbols);
+            if (left is null || right is null) return null;
+            return text[op] == '+' ? left + right : left - right;
+        }
         bool negative = false;
         string t = text;
         if (t[0] == '-')

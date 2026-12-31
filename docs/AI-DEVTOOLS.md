@@ -118,7 +118,8 @@ cycle count from the opcode table plus page-crossing and branch penalties) and *
 Their sum is the real time.
 
 **Addresses.** An address argument is a number or a string: `"$C000"`, `"0xC000"`, `"%1010"`, decimal, or a symbol
-name. `assemble` adds its labels to the symbol table. `"pc"` and `"sp"` are the current program counter and the
+name, or a sum of these (`"table+3"`, `"$C000-1"`). `assemble` adds its labels to the symbol table; with
+`"listing":false` it returns only the summary, which is the correct selection for a large program. `"pc"` and `"sp"` are the current program counter and the
 address of the stack pointer.
 
 **Memory spaces.** `cpu` (default) is what the CPU sees with the current banking; a write goes through the bus, so

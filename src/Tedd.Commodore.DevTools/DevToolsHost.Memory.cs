@@ -218,6 +218,7 @@ public sealed partial class DevToolsHost
                     .Address("address", "Origin when the source sets none with '* ='. Default $C000.")
                     .Bool("write", "Inject the bytes into memory. Default true.")
                     .Bool("symbols", "Add the labels to the symbol table. Default true.")
+                    .Bool("listing", "Return the listing (at most 400 lines). Default true; set false for a large source.")
                     .Bool("set_pc", "Set the program counter to the first assembled address. Default false.")
                     .String("save_prg", "Also write the result as a .prg file on the host."),
             Assemble);
@@ -687,6 +688,7 @@ public sealed partial class DevToolsHost
             sb.Append("PRG written to ").Append(Path.GetFullPath(prgPath)).Append('\n');
         }
 
+        if (!args.Bool("listing", true)) return ToolResult.FromText(sb.ToString());
         sb.Append("\nListing:\n");
         int lines = 0;
         foreach (var entry in result.Listing)

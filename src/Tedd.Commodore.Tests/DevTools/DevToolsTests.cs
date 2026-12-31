@@ -59,6 +59,20 @@ public class DevToolsTests
     }
 
     [Test]
+    public void Address_accepts_a_symbol_with_an_offset_and_assemble_can_omit_the_listing()
+    {
+        var host = Host();
+        string full = Ok(host, "assemble", "{\"source\":\"" + Loop + "\"}");
+        string brief = Ok(host, "assemble", "{\"source\":\"" + Loop + "\",\"listing\":false}");
+        Assert.That(brief.Length, Is.LessThan(full.Length));
+        Assert.That(brief, Does.Not.Contain("INX").IgnoreCase);
+        Ok(host, "mem_write", "{\"address\":\"start+1\",\"hex\":\"07\"}");
+        Assert.That(host.Session.Machine.PeekMemory(0xC001), Is.EqualTo(0x07));
+        Assert.That(Ok(host, "mem_read", "{\"address\":\"$C002-1\",\"length\":1}"), Does.Contain("C001: 07"));
+        Assert.That(host.Call("mem_read", "{\"address\":\"start+nosuch\"}").IsError, Is.True);
+    }
+
+    [Test]
     public void Assemble_reports_errors_as_tool_errors()
     {
         using var host = Host();
