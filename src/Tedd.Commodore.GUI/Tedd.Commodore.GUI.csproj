@@ -19,6 +19,7 @@
     <ProjectReference Include="..\Tedd.Commodore.Emulator\Tedd.Commodore.Emulator.csproj" />
     <ProjectReference Include="..\Tedd.Commodore.Hosting\Tedd.Commodore.Hosting.csproj" />
     <ProjectReference Include="..\Tedd.Commodore.Audio.NAudio\Tedd.Commodore.Audio.NAudio.csproj" />
+    <ProjectReference Include="..\Tedd.Commodore.DevTools\Tedd.Commodore.DevTools.csproj" />
   </ItemGroup>
 
   <ItemGroup>

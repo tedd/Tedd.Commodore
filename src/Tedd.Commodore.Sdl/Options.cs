@@ -25,6 +25,8 @@ internal sealed class Options
     public int Scale = 3;
     public int JoyPort = 2;
     public int SampleRate = 44100;
+    /// <summary>TCP port of the MCP server for AI development tools (0 = off).</summary>
+    public int McpPort;
     public bool ShowHelp;
     /// <summary>Bare file arguments, attached by extension/content like a drag-and-drop.</summary>
     public readonly List<string> Files = new();
@@ -52,6 +54,7 @@ internal sealed class Options
           --scale <N>         initial window scale (default 3 = 1152x816)
           --joy-port <1|2>    C64 joystick port for game controllers (default 2)
           --sample-rate <N>   requested audio sample rate (default 44100; the device may pick another)
+          --mcp-port <N>      serve the AI development tools (MCP) for this machine on http://localhost:<N>/mcp
           --help              this text
 
         Bare file arguments (.d64/.t64/.prg/.crt/.bin) are attached like a drag-and-drop; --autostart applies to them too.
@@ -119,6 +122,7 @@ internal sealed class Options
                 case "--scale": o.Scale = ParseInt(a, Next(), 1, 16); break;
                 case "--joy-port": o.JoyPort = ParseInt(a, Next(), 1, 2); break;
                 case "--sample-rate": o.SampleRate = ParseInt(a, Next(), 8000, 192000); break;
+                case "--mcp-port": o.McpPort = ParseInt(a, Next(), 1, 65535); break;
                 case "--help":
                 case "-h":
                 case "-?":

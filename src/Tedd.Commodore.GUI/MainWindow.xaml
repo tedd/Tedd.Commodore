@@ -59,6 +59,8 @@
                 <MenuItem Header="_Character Set Viewer..." Click="CharsetViewer_Click" />
                 <Separator />
                 <MenuItem Header="_Type Text..." Click="TypeText_Click" />
+                <Separator />
+                <MenuItem x:Name="McpMenu" Header="AI _Developer Tools Server (MCP)" IsCheckable="True" Click="McpServer_Click" />
             </MenuItem>
             <MenuItem Header="_Help">
                 <MenuItem Header="_Keyboard Help" Click="KeyboardHelp_Click" />

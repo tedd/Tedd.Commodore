@@ -39,6 +39,10 @@ public partial class MainWindow : Window
 
     private EmulatorSession? _session;
     private EmulatorRunner? _runner;
+    private Tedd.Commodore.DevTools.DevToolsHost? _devTools;
+    private Tedd.Commodore.DevTools.Mcp.HttpTransport? _mcp;
+    private bool _mcpEnabled;
+    private int _mcpPort = 6464;
     private WpfVideoSink? _videoSink;
     private AudioOutput? _audioOutput;
     private AudioTap? _audioTap;
@@ -64,6 +68,18 @@ public partial class MainWindow : Window
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
+        // --mcp-port <N>: serve the AI development tools for the running machine from the start.
+        string[] args = Environment.GetCommandLineArgs();
+        for (int i = 1; i < args.Length; i++)
+        {
+            string value = args[i].StartsWith("--mcp-port=", StringComparison.OrdinalIgnoreCase) ? args[i]["--mcp-port=".Length..]
+                : args[i].Equals("--mcp-port", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length ? args[++i] : "";
+            if (int.TryParse(value, out int port) && port is > 0 and < 65536)
+            {
+                _mcpPort = port;
+                _mcpEnabled = true;
+            }
+        }
         _model = LoadMachineChoice();
         if (!StartMachine(_model))
         {
@@ -177,7 +193,49 @@ public partial class MainWindow : Window
         _statusTimer.Tick += StatusTimer_Tick;
         _statusTimer.Start();
         _runner.Start();
+        StartDevTools();
         return true;
+    }
+
+    // The AI development tools (Tedd.Commodore.DevTools) for the running machine, as an MCP server on localhost.
+    private void StartDevTools()
+    {
+        if (_mcpEnabled && _mcp is null && _session is not null && _runner is not null)
+        {
+            try
+            {
+                _devTools = new Tedd.Commodore.DevTools.DevToolsHost(_session, _runner);
+                _mcp = new Tedd.Commodore.DevTools.Mcp.HttpTransport(new Tedd.Commodore.DevTools.Mcp.McpServer(_devTools, "Tedd.Commodore.GUI"), _mcpPort);
+                _mcp.Start();
+            }
+            catch (Exception ex) when (ex is System.Net.HttpListenerException or InvalidOperationException)
+            {
+                StopDevTools();
+                _mcpEnabled = false;
+                MessageBox.Show(this, $"Cannot start the MCP server on port {_mcpPort}: {ex.Message}", "AI Developer Tools", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+        McpMenu.IsChecked = _mcp is not null;
+        McpMenu.Header = _mcp is not null ? $"AI _Developer Tools Server (MCP) - {_mcp.Url}" : "AI _Developer Tools Server (MCP)";
+    }
+
+    private void StopDevTools()
+    {
+        _mcp?.Dispose();
+        _mcp = null;
+        _devTools?.Dispose();
+        _devTools = null;
+    }
+
+    private void McpServer_Click(object sender, RoutedEventArgs e)
+    {
+        _mcpEnabled = _mcp is null;
+        if (!_mcpEnabled) StopDevTools();
+        StartDevTools();
+        if (_mcp is not null)
+            MessageBox.Show(this,
+                $"The AI development tools serve this machine at\n\n{_mcp.Url}\n\nConnect an MCP client to that address, for example:\n\nclaude mcp add --transport http c64 {_mcp.Url}\n\nOnly programs on this computer can connect.",
+                "AI Developer Tools", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     private void StopMachine()
@@ -194,6 +252,7 @@ public partial class MainWindow : Window
             _session.Command -= OnSessionCommand;
             _session.Bindings.Changed -= OnBindingsChanged;
         }
+        StopDevTools();
         _runner?.Dispose();
         _runner = null;
         // After the runner: the emulator thread writes into the sink's bitmap until it stops.

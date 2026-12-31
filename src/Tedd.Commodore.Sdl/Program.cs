@@ -2,6 +2,8 @@ using System;
 using System.Globalization;
 using System.IO;
 using Tedd.Commodore.Audio.Sdl;
+using Tedd.Commodore.DevTools;
+using Tedd.Commodore.DevTools.Mcp;
 using Tedd.Commodore.Emulator.C128;
 using Tedd.Commodore.Emulator.C64;
 using Tedd.Commodore.Emulator.Machines;
@@ -85,6 +87,8 @@ internal static class Program
         }
 
         EmulatorRunner? runner = null;
+        DevToolsHost? devTools = null;
+        HttpTransport? mcp = null;
         SdlHost? host = null;
         SdlAudioSink? audio = null;
         try
@@ -140,6 +144,21 @@ internal static class Program
             foreach (var file in options.Files)
                 host.AttachFile(Path.GetFullPath(file), options.Autostart);
 
+            if (options.McpPort > 0)
+            {
+                try
+                {
+                    devTools = new DevToolsHost(session, runner);
+                    mcp = new HttpTransport(new McpServer(devTools, "Tedd.Commodore.Sdl"), options.McpPort);
+                    mcp.Start();
+                    Console.WriteLine($"AI development tools (MCP): {mcp.Url}");
+                }
+                catch (Exception ex) when (ex is System.Net.HttpListenerException or InvalidOperationException or PlatformNotSupportedException)
+                {
+                    Console.Error.WriteLine($"Cannot start the MCP server on port {options.McpPort}: {ex.Message}");
+                }
+            }
+
             runner.Start();
             host.Run();
             return 0;
@@ -151,6 +170,8 @@ internal static class Program
         }
         finally
         {
+            mcp?.Dispose();
+            devTools?.Dispose();
             runner?.Dispose();   // stop the emulation thread before the sinks and SDL go away
             host?.Dispose();
             audio?.Dispose();
