@@ -35,6 +35,7 @@
     <ProjectReference Include="..\Tedd.Commodore.C128Compiler.Cli\Tedd.Commodore.C128Compiler.Cli.csproj" />
     <ProjectReference Include="..\Tedd.Commodore.Assembler\Tedd.Commodore.Assembler.csproj" />
     <ProjectReference Include="..\Tedd.Commodore.Assembler.Cli\Tedd.Commodore.Assembler.Cli.csproj" />
+    <ProjectReference Include="..\Tedd.Commodore.DevTools\Tedd.Commodore.DevTools.csproj" />
   </ItemGroup>
 
   <ItemGroup>

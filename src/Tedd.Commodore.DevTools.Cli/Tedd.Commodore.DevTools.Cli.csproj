@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <Import Project="..\Package.props" />
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Tedd.Commodore.DevTools.Cli</RootNamespace>
+    <AssemblyName>c64dev</AssemblyName>
+
+    <!-- Package as a .NET global/local CLI tool on NuGet -->
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>c64dev</ToolCommandName>
+    <PackageId>Tedd.Commodore.DevTools.Cli</PackageId>
+    <Description>c64dev: a headless, cycle-exact Commodore 64 / 128 with a debugger for AI agents. Runs as a Model Context Protocol (MCP) server (stdio or HTTP) and gives an agent breakpoints, watchpoints, stepping, an instruction trace in assembly syntax with memory before/after, cycle-exact benchmarking and profiling, SID/VIC/CIA write logs, memory, sprite and character set access, assembly and binary injection, keyboard and joystick input, and screenshots.</Description>
+    <PackageTags>$(PackageTags);debugger;mcp;model-context-protocol;ai;cli;dotnet-tool;c64dev;profiler;trace</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <!-- Tool packages do not need XML docs or snupkg symbols -->
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <IncludeSymbols>false</IncludeSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Tedd.Commodore.DevTools\Tedd.Commodore.DevTools.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Development tools for programs that run on the emulated Commodore 64 / 128: a debugger engine (breakpoints,
+    watchpoints, instruction trace, cycle profile, I/O register log) and a Model Context Protocol (MCP) server that
+    hands all of it, plus screenshots, memory, sprites, character sets and assembly injection, to an AI agent.
+    Used by the c64dev tool (Tedd.Commodore.DevTools.Cli) and by front-ends that expose their running machine.
+  -->
+  <Import Project="..\Package.props" />
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Tedd.Commodore.DevTools</RootNamespace>
+    <Description>Debugger and AI tooling for the Tedd.Commodore cycle-exact Commodore 64 / 128 emulator: breakpoints, watchpoints, raster breaks, instruction trace in assembly syntax with memory before/after, cycle-exact profiling, SID/VIC/CIA register write log, memory/sprite/character set access, assembly and binary injection, screenshots, and a Model Context Protocol (MCP) server (stdio and HTTP) that exposes all of it to AI agents.</Description>
+    <PackageTags>$(PackageTags);debugger;mcp;model-context-protocol;ai;profiler;trace;devtools</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Tedd.Commodore.Emulator\Tedd.Commodore.Emulator.csproj" />
+    <ProjectReference Include="..\Tedd.Commodore.Hosting\Tedd.Commodore.Hosting.csproj" />
+    <ProjectReference Include="..\Tedd.Commodore.Assembler\Tedd.Commodore.Assembler.csproj" />
+  </ItemGroup>
+
+</Project>
