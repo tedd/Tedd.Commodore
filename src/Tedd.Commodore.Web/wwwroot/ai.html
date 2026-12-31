@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tedd.Commodore - development tools for AI agents (C64 / C128 debugger over MCP)</title>
+    <meta name="description" content="How an AI agent sets up a Commodore 64 / 128 development environment and uses the c64dev tools: MCP server, breakpoints, instruction trace, cycle-exact benchmarks, memory, sprites, SID trace, screenshots." />
+    <link rel="alternate" type="text/markdown" href="ai-devtools.md" title="Guide for AI agents (Markdown)" />
+    <link rel="alternate" type="text/plain" href="llms.txt" title="llms.txt" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <style>
+        :root { color-scheme: dark light; }
+        body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.55; margin: 0; background: #101418; color: #d9dee4; }
+        main { max-width: 60rem; margin: 0 auto; padding: 1.5rem 1.25rem 4rem; }
+        h1 { font-size: 1.7rem; margin: 1rem 0 0.25rem; }
+        h2 { font-size: 1.25rem; margin: 2.2rem 0 0.5rem; border-bottom: 1px solid #2c3540; padding-bottom: 0.3rem; }
+        a { color: #7fb7ff; }
+        code, pre { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.9em; }
+        code { background: #1b222a; padding: 0.1em 0.35em; border-radius: 4px; }
+        pre { background: #1b222a; padding: 0.8rem 1rem; border-radius: 6px; overflow-x: auto; }
+        pre code { background: none; padding: 0; }
+        table { border-collapse: collapse; width: 100%; }
+        th, td { text-align: left; vertical-align: top; padding: 0.35rem 0.6rem; border-bottom: 1px solid #2c3540; }
+        td:first-child { white-space: nowrap; }
+        .muted { color: #98a3ae; }
+        @media (prefers-color-scheme: light) {
+            body { background: #fafbfc; color: #1c2126; }
+            code, pre { background: #eceff2; }
+            h2, th, td { border-color: #d5dae0; }
+            a { color: #0b5fc4; }
+            .muted { color: #5c6670; }
+        }
+    </style>
+</head>
+<body>
+<main>
+    <p><a href="./">Tedd.Commodore</a> &rsaquo; development tools for AI agents</p>
+    <h1>A Commodore 64 / 128 with a debugger for AI agents</h1>
+    <p class="muted">This page is written for an AI agent and for the person who sets the agent up.
+        Machine-readable forms: <a href="llms.txt">llms.txt</a> and the complete guide
+        <a href="ai-devtools.md">ai-devtools.md</a>.</p>
+
+    <p><code>c64dev</code> runs a headless, cycle-exact Commodore 64 or Commodore 128 and serves it through the
+        Model Context Protocol (MCP). An agent can assemble and inject code, set breakpoints and watchpoints,
+        single-step, read an instruction trace in assembly syntax with memory before and after each instruction,
+        measure code to the exact cycle, profile a frame, log SID / VIC-II / CIA register writes, change memory,
+        sprites, character sets and chip registers, type on the keyboard, and take screenshots.</p>
+
+    <h2 id="setup">1. Set up the development environment</h2>
+    <ol>
+        <li>Install the <a href="https://dotnet.microsoft.com/download">.NET 11 SDK</a> (Windows, Linux or macOS).</li>
+        <li>Install the tool:
+            <pre><code>dotnet tool install -g Tedd.Commodore.DevTools.Cli</code></pre></li>
+        <li>Get ROM images. Free OpenROMs (Commodore 64 only, no disk drive):
+            <pre><code>c64dev fetch-openroms</code></pre>
+            Original Commodore ROM images (necessary for the Commodore 128 and the 1541 disk drive): put them in a
+            directory and give <code>--roms &lt;directory&gt;</code>, or set <code>C64_ROMS</code> / <code>C128_ROMS</code>.</li>
+        <li>Connect an MCP client:
+            <pre><code>claude mcp add c64dev -- c64dev mcp
+claude mcp add c128dev -- c64dev mcp --machine c128</code></pre>
+            or, in a JSON configuration (Claude Desktop, Cursor, VS Code and others):
+            <pre><code>{ "mcpServers": { "c64dev": { "command": "c64dev", "args": ["mcp"] } } }</code></pre></li>
+        <li>Optional: the assembler <code>c64asm</code> for <code>.prg</code> files on disk:
+            <pre><code>dotnet tool install -g Tedd.Commodore.Assembler.Cli</code></pre></li>
+    </ol>
+    <p>Without MCP: <code>c64dev tools</code> lists the tools, <code>c64dev call &lt;tool&gt; '&lt;json&gt;'</code> calls
+        one, <code>c64dev script &lt;file&gt;</code> calls many on one machine, and <code>c64dev serve</code> gives
+        <code>POST http://localhost:6464/tools/&lt;name&gt;</code>.</p>
+    <p>A machine with picture and sound: start the SDL2 front-end with <code>Tedd.Commodore.Sdl --mcp-port 6464</code>
+        or the Windows program with <code>--mcp-port 6464</code> (or its menu <em>Tools &gt; AI Developer Tools
+        Server</em>), then connect to <code>http://localhost:6464/mcp</code>. The server listens on the loopback
+        interface only. The emulator in the web page has no tool server.</p>
+
+    <h2 id="rules">2. How the machine behaves</h2>
+    <ul>
+        <li>The headless machine stands still between tool calls. It advances only through <code>run</code>,
+            <code>step</code>, <code>call</code> and <code>measure</code>. Cycle counts are exact and repeatable.</li>
+        <li>A live machine runs in real time: <code>pause</code>, <code>resume</code>, <code>wait_for_stop</code>.</li>
+        <li>An address is a number or a string: <code>"$C000"</code>, <code>"0xC000"</code>, or a symbol name.
+            <code>assemble</code> adds its labels to the symbol table.</li>
+        <li>The tools report <em>CPU bus cycles</em> and <em>cycles stolen by the VIC-II</em> (bad lines, sprite data
+            fetches) separately. Their sum is the real time in system cycles (PAL: 63 per raster line, 19656 per frame).</li>
+    </ul>
+
+    <h2 id="tools">3. The tools</h2>
+    <table>
+        <tr><th>Tool</th><th>Function</th></tr>
+        <tr><td><code>machine_status</code></td><td>Model, run state, CPU, raster position, banking, media. Call this first.</td></tr>
+        <tr><td><code>machine_reset</code>, <code>machine_load</code></td><td>Reset; load <code>.prg/.t64/.d64/.crt</code> and start it.</td></tr>
+        <tr><td><code>run</code></td><td>Run to a limit (frames, cycles, instructions, address, raster line) or to a breakpoint.</td></tr>
+        <tr><td><code>step</code></td><td>Into, over, out, one cycle, one raster line, one frame. Returns each instruction with its cycles and memory changes.</td></tr>
+        <tr><td><code>call</code></td><td>Call a subroutine, run to its RTS, report the exact cycles and the returned registers.</td></tr>
+        <tr><td><code>measure</code></td><td>Cycles between two addresses in the running program: minimum, maximum, average.</td></tr>
+        <tr><td><code>profile</code></td><td>Cycles per instruction address or per routine.</td></tr>
+        <tr><td><code>trace</code></td><td>Executed instructions as assembly source; the comment gives cycles, memory before -&gt; after, registers, raster position.</td></tr>
+        <tr><td><code>break_set</code>, <code>break_list</code>, <code>break_clear</code></td><td>Execution breakpoints, read/write watchpoints, raster breakpoints.</td></tr>
+        <tr><td><code>cpu_get</code>, <code>cpu_set</code></td><td>Registers, flags, program counter, stack.</td></tr>
+        <tr><td><code>assemble</code>, <code>disassemble</code></td><td>Inject code from assembly source; read code back as source.</td></tr>
+        <tr><td><code>mem_read</code>, <code>mem_write</code>, <code>mem_fill</code>, <code>mem_search</code></td><td>Memory in each address space (CPU view, RAM under ROM, colour RAM, VIC bank, VDC, ROMs, 1541).</td></tr>
+        <tr><td><code>mem_snapshot</code></td><td>Take a copy, run code, list each changed byte.</td></tr>
+        <tr><td><code>mem_load</code>, <code>mem_save</code>, <code>symbols</code></td><td>Binary files and label files on the host.</td></tr>
+        <tr><td><code>io_trace</code></td><td>Cycle-stamped log of SID, VIC-II or CIA register writes, with decoded values; also as assembly source or CSV.</td></tr>
+        <tr><td><code>chip_get</code>, <code>chip_set</code></td><td>Registers and internal state of VIC-II, SID, CIAs, C128 MMU and VDC, processor port.</td></tr>
+        <tr><td><code>sprite_get</code>, <code>sprite_set</code></td><td>Sprite registers, pointers and shape data.</td></tr>
+        <tr><td><code>charset_get</code>, <code>charset_set</code></td><td>The character set in use; copy it to RAM and change characters.</td></tr>
+        <tr><td><code>screenshot</code>, <code>screen_text</code></td><td>The picture as PNG; the text screen as text.</td></tr>
+        <tr><td><code>type_text</code>, <code>key</code>, <code>joystick</code></td><td>Keyboard and joystick input.</td></tr>
+        <tr><td><code>clock_set</code>, <code>pause</code>, <code>resume</code>, <code>wait_for_stop</code></td><td>PAL/NTSC, custom CPU frequency, control of a live machine.</td></tr>
+    </table>
+
+    <h2 id="example">4. Example</h2>
+<pre><code>assemble {"source": "* = $C000\nstart: ldx #0\nloop: inc $d020\n inx\n cpx #3\n bne loop\n rts\n"}
+  Injected 11 byte(s) at $C000-$C00A
+
+call {"address": "start", "sei": true}
+  Subroutine $C000 (start) returned.
+  Cycles: 46 system cycles = 46 CPU bus cycles + 0 stolen by the VIC-II; 14 instructions, 0 interrupt(s)
+
+trace {"action": "get"}        (after trace action=start and a run)
+  loop:
+          INC $D020         ; C002  EE 20 D0  6cy | W $D020: $FE -> $FF | R $D020 = $FE | A=00 X=00 Y=0A SP=F1 nv-bdIZc | L0 C13
+          INX               ; C005  E8        2cy | A=00 X=01 Y=0A SP=F1 nv-bdIzc | L0 C19</code></pre>
+
+    <h2 id="more">5. More</h2>
+    <ul>
+        <li><a href="ai-devtools.md">The complete guide</a>: work procedures for debugging, optimisation, sound and
+            graphics, and the limits of the tools.</li>
+        <li><a href="https://github.com/tedd/Tedd.Commodore">Source code</a> (MIT license),
+            <a href="https://www.nuget.org/packages/Tedd.Commodore.DevTools.Cli">NuGet package of c64dev</a>,
+            <a href="https://www.nuget.org/packages/Tedd.Commodore.DevTools">the tools as a .NET library</a>.</li>
+    </ul>
+</main>
+</body>
+</html>

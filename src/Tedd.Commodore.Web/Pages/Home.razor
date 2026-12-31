@@ -58,7 +58,8 @@
             <h3>Tools and tests</h3>
             <p>A two-pass 6502 assembler (all 256 opcodes), a PNG writer and an NUnit suite that boots the machine,
                 compares VIC frames against reference images and runs assembled programs. The tech demo below is
-                assembled at runtime by that assembler.</p>
+                assembled at runtime by that assembler. For AI agents there is a debugger served through MCP:
+                see <a href="#ai">Development tools for AI agents</a>.</p>
         </div>
         <div class="card">
             <h3>Many front-ends</h3>
@@ -84,6 +85,33 @@
         </div>
     </div>
     <p class="muted small">ROM images are not included in any download. See the <a href="#roms-help">ROM notes</a>.</p>
+</section>
+
+<section class="help" id="ai">
+    <h2>Development tools for AI agents</h2>
+    <div class="grid two">
+        <div class="card">
+            <h3>A C64 / C128 with a debugger, over MCP</h3>
+            <p><code>c64dev</code> runs the emulator headless and serves it through the Model Context Protocol. An AI
+                agent can assemble and inject code, set breakpoints and watchpoints, single-step, read an instruction
+                trace in assembly syntax with memory before and after, measure and profile code to the exact cycle,
+                log SID, VIC-II and CIA register writes, change memory, sprites and character sets, and take
+                screenshots. The desktop front-ends serve the same tools for the machine in their window
+                (<code>--mcp-port 6464</code>).</p>
+            <p><a class="btn btn-accent" href="ai.html">Guide for AI agents</a>
+                <a class="btn" href="llms.txt">llms.txt</a>
+                <a class="btn" href="ai-devtools.md">Full guide (Markdown)</a></p>
+        </div>
+        <div class="card">
+            <h3>Set up</h3>
+            <p>With the .NET 11 SDK installed:</p>
+            <pre>dotnet tool install -g Tedd.Commodore.DevTools.Cli
+c64dev fetch-openroms
+claude mcp add c64dev -- c64dev mcp</pre>
+            <p class="muted small">Other MCP clients: command <code>c64dev</code>, argument <code>mcp</code>. Add
+                <code>--machine c128</code> for a Commodore 128 (original ROMs necessary).</p>
+        </div>
+    </div>
 </section>
 
 <section class="demo" id="demo">

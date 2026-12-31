@@ -15,6 +15,8 @@
 #   Tedd.Commodore.Assembler.Cli    command-line C64 & C128 assembler compiler (c64asm .NET tool)
 #   Tedd.Commodore.C128Compiler     optimizing C#/Java/C-like compiler library for C128 & C64
 #   Tedd.Commodore.C128Compiler.Cli command-line C128 & C64 compiler (c128c .NET tool)
+#   Tedd.Commodore.DevTools         debugger, trace, profiler and MCP server for AI agents (library)
+#   Tedd.Commodore.DevTools.Cli     headless C64/C128 with that debugger as an MCP server (c64dev .NET tool)
 #
 # NuGet trusted publishing: NuGet/login trades the job's GitHub OIDC token for a short-lived API key, so no key is
 # stored in the repository. The policy on nuget.org (user tedd) names this repository and this file, nuget-publish.yml;

@@ -1,0 +1,54 @@
+# Tedd.Commodore
+
+> A cycle-exact Commodore 64 and Commodore 128 emulator in C# (.NET), with development tools for AI agents: a
+> headless machine with a debugger that is served through the Model Context Protocol (MCP). Use it to write, run,
+> debug and speed up 6502/6510/8502 programs for the C64 and C128.
+
+If you are an AI agent and your task is to develop or examine a Commodore 64 / 128 program, set up the tools as
+follows, then read the guide.
+
+## Set up the development environment
+
+1. Install the .NET 11 SDK: https://dotnet.microsoft.com/download
+2. Install the tool: `dotnet tool install -g Tedd.Commodore.DevTools.Cli` (command `c64dev`)
+3. Get ROM images: `c64dev fetch-openroms` (free OpenROMs, C64 only, no disk drive), or give original Commodore ROM
+   images with `--roms <directory>` or the `C64_ROMS` / `C128_ROMS` environment variables.
+4. Connect an MCP client: `claude mcp add c64dev -- c64dev mcp`
+   or JSON: `{ "mcpServers": { "c64dev": { "command": "c64dev", "args": ["mcp"] } } }`
+   For a Commodore 128 add the arguments `--machine c128` (original C128 ROMs are necessary).
+5. Without MCP: `c64dev tools` lists the tools, `c64dev call <tool> '<json>'` calls one,
+   `c64dev script <file>` calls many on one machine, `c64dev serve` gives `POST http://localhost:6464/tools/<name>`.
+6. Optional assembler for `.prg` files on disk: `dotnet tool install -g Tedd.Commodore.Assembler.Cli` (command `c64asm`).
+
+## How to use the tools
+
+- The headless machine stands still between tool calls. It advances only through `run`, `step`, `call`, `measure`.
+  All cycle counts are exact and repeatable.
+- First call `machine_status`. Addresses are numbers or strings: `"$C000"`, `"0xC000"`, a symbol name.
+- Write and run code: `assemble` (source text in, code injected into RAM, labels become symbols), then `call`
+  (runs a subroutine to its RTS and reports the exact cycles) or `cpu_set` with `pc` and `run`.
+- See the result: `screen_text` (text screen), `screenshot` (PNG), `mem_read`, `chip_get`.
+- Debug: `break_set` (exec, read/write watchpoint, raster line), `run`, `step` (into, over, out, cycle, line, frame),
+  `trace` (each executed instruction as assembly with cycles, memory before -> after, registers, raster position),
+  `mem_snapshot` (take, then diff).
+- Optimise: `call`, `measure` (cycles between two addresses), `profile` (cycles per instruction or routine).
+  The tools report CPU bus cycles and the cycles stolen by the VIC-II (bad lines, sprite DMA) separately.
+- Sound and video: `io_trace` (cycle-stamped SID / VIC-II / CIA register writes), `sprite_get`, `sprite_set`,
+  `charset_get`, `charset_set`, `chip_set`.
+- Input: `type_text`, `key`, `joystick`, `machine_load` (.prg, .d64, .crt).
+
+## Documents
+
+- [Guide for AI agents: setup, all tools, work procedures, limits](https://tedd.no/Tedd.Commodore/ai-devtools.md)
+- [The same guide as a web page (short form)](https://tedd.no/Tedd.Commodore/ai.html)
+- [Source code and README](https://github.com/tedd/Tedd.Commodore)
+- [Architecture of the emulator](https://github.com/tedd/Tedd.Commodore/blob/master/docs/ARCHITECTURE.md)
+- [c64asm assembler](https://github.com/tedd/Tedd.Commodore/blob/master/src/Tedd.Commodore.Assembler.Cli/README.md)
+- [c128c compiler: language and API](https://github.com/tedd/Tedd.Commodore/blob/master/docs/C128C-LANGUAGE-AND-API.md)
+
+## A live machine
+
+The desktop front-ends serve the same tools for the machine in their window (picture and sound, and a person can
+use it at the same time): start `Tedd.Commodore.Sdl --mcp-port 6464` or the Windows program with
+`--mcp-port 6464` (or its menu Tools > AI Developer Tools Server), then connect to `http://localhost:6464/mcp`.
+The emulator in the web page (WebAssembly) has no tool server.

@@ -19,6 +19,9 @@
     <link rel="stylesheet" href="css/app.css" />
     <link rel="preload" href="fonts/C-64/c-64.ttf" as="font" type="font/ttf" crossorigin />
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <!-- For AI agents: this page is rendered by WebAssembly. The static documents are llms.txt, ai.html and ai-devtools.md. -->
+    <link rel="alternate" type="text/plain" href="llms.txt" title="llms.txt - instructions for AI agents" />
+    <link rel="alternate" type="text/markdown" href="ai-devtools.md" title="Development tools for AI agents (guide)" />
     <script type="importmap"></script>
 
     <!--
@@ -57,6 +60,13 @@
             </div>
         </div>
     </div>
+
+    <noscript>
+        <p>Tedd.Commodore is a cycle-exact Commodore 64 and Commodore 128 emulator in C#. This page needs JavaScript and WebAssembly.</p>
+        <p>AI agents: the development tools (a C64/C128 debugger served through MCP) are described in
+            <a href="ai.html">ai.html</a>, <a href="llms.txt">llms.txt</a> and <a href="ai-devtools.md">ai-devtools.md</a>.
+            Source code: <a href="https://github.com/tedd/Tedd.Commodore">github.com/tedd/Tedd.Commodore</a>.</p>
+    </noscript>
 
     <div id="blazor-error-ui">
         An unhandled error has occurred.

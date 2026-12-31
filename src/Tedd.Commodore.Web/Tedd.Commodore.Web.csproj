@@ -52,6 +52,8 @@
     <Content Update="wwwroot\roms\c128\*.bin" CopyToPublishDirectory="PreserveNewest" />
     <!-- The C128 CP/M 3.0 disks (disks/c128 in the repository) are served at disks/c128/ for the "boot CP/M" menu. -->
     <Content Include="..\..\disks\c128\*.d64;..\..\disks\c128\README.md" Link="wwwroot\disks\c128\%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    <!-- The guide for AI agents (docs/AI-DEVTOOLS.md) is served as ai-devtools.md; wwwroot/llms.txt and ai.html point to it. -->
+    <Content Include="..\..\docs\AI-DEVTOOLS.md" Link="wwwroot\ai-devtools.md" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

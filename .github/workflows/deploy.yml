@@ -105,6 +105,7 @@ jobs:
             * `Tedd.Commodore.Emulator/Hosting/Embedding.*.nupkg` - core emulator, hosting contracts and BYO-surface embedding library (see src/Tedd.Commodore.Embedding/README.md).
             * `Tedd.Commodore.Video.Avalonia/Maui/Vulkan/OpenGL/Sdl.*.nupkg` - modular video rendering target packages.
             * `Tedd.Commodore.Audio.WaveOut/NAudio/Sdl.*.nupkg` - modular audio output packages.
+            * `Tedd.Commodore.DevTools.*.nupkg` and `Tedd.Commodore.DevTools.Cli.*.nupkg` (`c64dev`) - debugger and MCP server for AI agents (see docs/AI-DEVTOOLS.md).
           files: dist/*.zip
 
   maui:

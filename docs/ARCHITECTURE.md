@@ -753,3 +753,38 @@ consumer honours, so neither cursor ever has two writers.
 The Unity bridge (`src/Tedd.Commodore.Unity`) runs on the same two outputs: `C64Bridge`'s copy methods take the newest
 frame from a `VideoOutput` on the engine's main thread, which runs the frames as well, and `ReadAudio` is
 `AudioOutput.Fill` with the default latency rule. The Unity package ships the netstandard2.1 build of the library.
+
+## Development tools — `src/Tedd.Commodore.DevTools`
+
+A debugger and an MCP server for AI agents (`docs/AI-DEVTOOLS.md` is the user guide). The emulator core knows
+nothing about it; it offers four hooks, all null by default:
+
+| Hook | Contract |
+|---|---|
+| `Cpu6502.Monitor` (`CpuMonitor`) | `OnInstruction(cpu, kind)` in the first cycle of every instruction or interrupt sequence, before the opcode fetch; `OnRead` after and `OnWrite` before every bus access, dummy accesses included. While one is attached the CPU refuses its burst and JIT fast paths, so every access is reported. |
+| `CommodoreMachine.RunFrame(ExecutionGuard)` | Like `RunFrame()`, but `guard.BeforeCycle()` is asked before every system cycle; true ends the call with the machine between two cycles. A later call continues the same frame, so no frame is lost or counted twice. |
+| `CommodoreMachine.IoWriteObserver` | Called for every CPU write that reaches the I/O area (address, value), before the chip sees it. |
+| `EmulatorSession.FrameStep` | Replaces the session's own `Machine.RunFrame()`; returning false pauses the session. This is how a debugger stops a machine that an `EmulatorRunner` drives. |
+
+`CommodoreMachine.PeekWriteTarget(address)` returns the byte that a write would replace (the RAM under a ROM, the
+last value written to a write-only SID register), for "memory before" in traces.
+
+`MachineDebugger` attaches the monitor and the guard only while a breakpoint, the trace, the profile or a run with
+a limit needs them (`UpdateHooks`), and removes them otherwise, so a machine without active debug features runs at
+its normal speed. Rules it keeps:
+
+* An instruction boundary is `Cpu.AtInstructionBoundary` at the start of a system cycle. While BA holds the CPU the
+  same boundary is seen on several cycles; it is counted once, and the waiting cycles belong to the next instruction.
+* Execution breakpoints, instruction counts and `UntilPc` stop before the instruction. Watchpoints stop at the
+  boundary after the instruction that made the access.
+* With more than one CPU cycle per system cycle (C128 2 MHz mode, a custom CPU frequency) a boundary can fall inside
+  a system cycle. `OnInstruction` then sees it, and the machine stops after that system cycle, one CPU cycle into
+  the next instruction.
+* The Z80 is not monitored: while it is the active CPU, boundaries, traces and breakpoints are off.
+
+`DevToolsHost` wraps a session (and optionally its `EmulatorRunner`: a live machine, where every tool runs inside
+`runner.Invoke`) and turns the debugger and the machine into named tools with JSON arguments and text/PNG results.
+`Mcp.McpServer` speaks JSON-RPC 2.0 for the methods `initialize`, `ping`, `tools/list` and `tools/call`;
+`StdioTransport` (newline-delimited) and `HttpTransport` (`HttpListener` on the loopback interface, requests with a
+foreign `Origin` refused) carry it. `Tedd.Commodore.DevTools.Cli` is the `c64dev` tool; the WPF and SDL2
+front-ends start an `HttpTransport` for their own machine with `--mcp-port`.

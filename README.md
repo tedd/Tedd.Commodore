@@ -41,6 +41,8 @@ src/Tedd.Commodore.Hosting        host-agnostic session, key bindings, video/aud
 src/Tedd.Commodore.Embedding      the emulator for programs that draw and play it themselves (Vulkan, Avalonia...): raw frames, PCM, .NET expansion port devices
 src/Tedd.Commodore.Assembler      modern multi-pass Commodore 64 and Commodore 128 assembler compiler library (NuGet)
 src/Tedd.Commodore.Assembler.Cli  command-line C64/C128 assembler compiler (`c64asm`, .NET global tool NuGet)
+src/Tedd.Commodore.DevTools       debugger, instruction trace, cycle profiler, I/O log and MCP server for AI agents (NuGet)
+src/Tedd.Commodore.DevTools.Cli   headless C64/C128 with that debugger as an MCP server (`c64dev`, .NET global tool NuGet)
 src/Tedd.Commodore.GUI        Windows desktop front-end (WPF): memory viewer/editor, sprite viewer, character set viewer, key binding editor, audio visualizer
 src/Tedd.Commodore.Maui       the same desktop front-end ported to .NET MAUI (Windows head)
 src/Tedd.Commodore.Web        Blazor WebAssembly front-end and the project web site
@@ -48,6 +50,7 @@ src/Tedd.Commodore.Sdl        SDL2 front-end (Windows/Linux/macOS)
 src/Tedd.Commodore.Unity      game-engine facade (netstandard2.1) used by the Unity package in unity/
 src/Tedd.Commodore.Tests      NUnit test-suite (~1500 tests)
 docs/ARCHITECTURE.md          component contracts and timing model
+docs/AI-DEVTOOLS.md           guide for AI agents: set up the tools and use them
 disks/c128                    the CP/M 3.0 system and utility disks Commodore shipped with the C128 (D64)
 ```
 
@@ -75,6 +78,25 @@ There is no free replacement for the C128 ROMs, so the web build only offers the
 The web build can use [OpenROMs](https://github.com/MEGA65/open-roms) (a free LGPL re-implementation of
 BASIC/KERNAL/character set, fetched by `tools/fetch-openroms.sh`; no 1541 DOS) and also lets you upload your
 own ROMs, which stay in your browser's local storage.
+
+## Development tools for AI agents
+
+`c64dev` (`src/Tedd.Commodore.DevTools.Cli`, NuGet package `Tedd.Commodore.DevTools.Cli`) runs a headless machine
+and serves it through the Model Context Protocol, so that an AI agent can write, run, debug and optimise C64 and
+C128 programs: assembly and binary injection, breakpoints, watchpoints and raster breakpoints, stepping, an
+instruction trace in assembly syntax with the cycles and the memory before and after each instruction, cycle-exact
+`call` / `measure` / `profile`, a log of SID, VIC-II and CIA register writes, CPU, memory, sprite, character set and
+chip register access, keyboard and joystick input, and screenshots.
+
+```bash
+dotnet tool install -g Tedd.Commodore.DevTools.Cli
+c64dev fetch-openroms                    # free C64 ROMs; or --roms <dir> / C64_ROMS for the original ones
+claude mcp add c64dev -- c64dev mcp      # or any MCP client: command "c64dev", argument "mcp"
+```
+
+The WPF and SDL2 front-ends serve the same tools for the machine in their window: `--mcp-port 6464` (WPF also:
+Tools > AI Developer Tools Server), then connect the client to `http://localhost:6464/mcp`. The guide for agents is
+[docs/AI-DEVTOOLS.md](docs/AI-DEVTOOLS.md); the web site serves it as `ai.html`, `llms.txt` and `ai-devtools.md`.
 
 ## Building and testing
 
@@ -148,11 +170,11 @@ time to load `CPM+.SYS`, so turn on warp.
 Everything is deployed from the `deploy` branch; pushes to `master` build and test but deploy nothing. Pushing
 `deploy` runs `.github/workflows/deploy.yml`: it tests the solution, publishes the Windows
 builds (WPF and MAUI), the SDL2 builds and the NuGet packages as a GitHub Release, and publishes the web site + browser emulator to GitHub Pages
-(enable *Settings > Pages > Source: GitHub Actions* once). The same push runs `.github/workflows/nuget.yml`, which
+(enable *Settings > Pages > Source: GitHub Actions* once). The same push runs `.github/workflows/nuget-publish.yml`, which
 publishes the library packages to nuget.org with NuGet trusted publishing (no API key in the repository; the policy
-on nuget.org names this repository and `nuget.yml`) and tags each new version `v<version>`.
+on nuget.org names this repository and `nuget-publish.yml`) and tags each new version `v<version>`.
 
-The libraries (`Tedd.Commodore.Emulator`, `Tedd.Commodore.Hosting`, `Tedd.Commodore.Embedding`, `Tedd.Commodore.Assembler`) and CLI tool (`Tedd.Commodore.Assembler.Cli` / `c64asm`) are built, tested and packed by
+The libraries (`Tedd.Commodore.Emulator`, `Tedd.Commodore.Hosting`, `Tedd.Commodore.Embedding`, `Tedd.Commodore.Assembler`, `Tedd.Commodore.DevTools` and the video/audio/compiler packages) and CLI tools (`Tedd.Commodore.Assembler.Cli` / `c64asm`, `Tedd.Commodore.C128Compiler.Cli` / `c128c`, `Tedd.Commodore.DevTools.Cli` / `c64dev`) are built, tested and packed by
 `.github/workflows/library.yml` on every push to `master` and every pull request; the packages are the run's
 `nuget-packages` artifact. Their version is `0.1.<number of commits>` (major.minor in `src/Package.props`). Locally:
 `dotnet pack src/Tedd.Commodore.Assembler -c Release -o artifacts/packages` (and the same for Emulator, Hosting, Embedding, and Assembler.Cli).
