@@ -135,7 +135,8 @@ a write to `$D000-$DFFF` reaches the I/O chips when I/O is banked in. `ram` is t
 | `machine_load` | Load `.prg/.p00/.t64` into RAM, insert a `.d64`, plug in a `.crt`; optionally start it. |
 | `run` | Run to a limit (frames, cycles, instructions, `until_pc`, raster line) or to a breakpoint. Reports exact cycles. |
 | `step` | `into`, `over`, `out`, `cycle`, `line`, `frame`. Returns each instruction with cycles and memory changes. |
-| `pause`, `resume`, `wait_for_stop` | Control of a live machine. |
+| `pause`, `resume`, `wait_for_stop` | Freeze and continue a live machine. |
+| `state` | Machine snapshots (save states): `save` the complete machine under a name and/or to a file, `load` it again, `list`, `drop`. |
 | `call` | Call a subroutine as JSR does, run to its RTS, report exact cycles and returned registers. |
 | `measure` | Count cycles between two addresses as the program reaches them; many passes give minimum, maximum, average. |
 | `clock_set` | PAL/NTSC, a custom CPU frequency, warp. |
@@ -267,7 +268,12 @@ A headless machine makes no sound; use a front-end to hear it.
   register the value last written.
 * Chip registers can be written; the internal counters of a chip (for example a CIA timer's current value, the SID
   envelope level) can be read but not set directly.
-* ROM spaces are read-only. There are no machine snapshots (save states): use `machine_reset` and load again.
+* ROM spaces are read-only.
+* A machine snapshot (`state`) holds the complete machine down to the cycle inside an instruction: RAM, all chips,
+  the disk drive with its disk, cartridge hardware. It holds no ROM images, only their checksums: load it into a
+  machine of the same model with the same ROMs. A snapshot file belongs to the emulator version that wrote it; a
+  later version can refuse it. Breakpoints, symbols, trace and profile are not part of a snapshot.
+  Save once after the program has loaded and load before each experiment: each run then starts from the same cycle.
 * `path` arguments name files on the computer where the tool server runs.
 * The trace ring holds 65536 instructions by default; set `capacity` when you need more.
 
