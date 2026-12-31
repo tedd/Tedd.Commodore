@@ -8,7 +8,7 @@ to give an AI agent (or your own code) control of the running machine.
 * `MachineDebugger`: execution breakpoints, read/write watchpoints, raster breakpoints, runs with exact limits
   (cycles, instructions, frames, address, raster position), an instruction trace ring with every bus access, a
   cycle profile per instruction address, and a cycle-stamped log of I/O register writes (SID, VIC-II, CIA).
-* `DevToolsHost`: 41 tools with JSON arguments and text/PNG results: CPU and memory access, assembly and binary
+* `DevToolsHost`: 42 tools with JSON arguments and text/PNG results: CPU and memory access, assembly and binary
   injection, disassembly, snapshots and diffs, sprites, character sets, chip registers, keyboard and joystick,
   screenshots, cycle-exact `call` and `measure`.
 * `Mcp.McpServer`, `Mcp.StdioTransport`, `Mcp.HttpTransport`: a Model Context Protocol server for those tools, with

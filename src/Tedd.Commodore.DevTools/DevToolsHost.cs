@@ -40,6 +40,7 @@ public sealed partial class DevToolsHost : IDisposable
         RegisterDebugTools();
         RegisterVideoTools();
         RegisterStateTools();
+        RegisterMediaTools();
     }
 
     /// <summary>The session the tools work on.</summary>

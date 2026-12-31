@@ -136,6 +136,7 @@ a write to `$D000-$DFFF` reaches the I/O chips when I/O is banked in. `ram` is t
 | `run` | Run to a limit (frames, cycles, instructions, `until_pc`, raster line) or to a breakpoint. Reports exact cycles. |
 | `step` | `into`, `over`, `out`, `cycle`, `line`, `frame`. Returns each instruction with cycles and memory changes. |
 | `pause`, `resume`, `wait_for_stop` | Freeze and continue a live machine. |
+| `file_create` | Write a PRG, a D64 disk image, a T64 tape container or a CRT cartridge image from assembly source, a memory range, hex bytes or a file; optional BASIC `SYS` line; optionally attach it. |
 | `state` | Machine snapshots (save states): `save` the complete machine under a name and/or to a file, `load` it again, `list`, `drop`. |
 | `call` | Call a subroutine as JSR does, run to its RTS, report exact cycles and returned registers. |
 | `measure` | Count cycles between two addresses as the program reaches them; many passes give minimum, maximum, average. |
@@ -274,6 +275,8 @@ A headless machine makes no sound; use a front-end to hear it.
   machine of the same model with the same ROMs. A snapshot file belongs to the emulator version that wrote it; a
   later version can refuse it. Breakpoints, symbols, trace and profile are not part of a snapshot.
   Save once after the program has loaded and load before each experiment: each run then starts from the same cycle.
+* `file_create` writes normal cartridges only (CRT hardware type 0: 8K, 16K, Ultimax). The T64 format is a tape
+  container, not the tape signal: the emulator has no datasette and no `.tap` support.
 * `path` arguments name files on the computer where the tool server runs.
 * The trace ring holds 65536 instructions by default; set `capacity` when you need more.
 
