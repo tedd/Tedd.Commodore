@@ -272,11 +272,11 @@ public sealed partial class VicII
             if ((_sprDisplayMask & bitN) == 0)
                 continue;
 #endif
-            if (!_sprActive[n])
+            if ((_sprActiveMask & bitN) == 0)
             {
                 if (_sprX[n] != x)
                     continue;
-                _sprActive[n] = true;
+                _sprActiveMask |= bitN;
                 _sprShifted[n] = 0;
                 _sprSub[n] = 0;
             }
@@ -311,7 +311,7 @@ public sealed partial class VicII
                 _sprShift[n] = (_sprShift[n] << nb) & 0xFFFFFF;
                 _sprShifted[n] += nb;
                 if (_sprShifted[n] >= 24)
-                    _sprActive[n] = false;
+                    _sprActiveMask &= ~bitN;
             }
         }
 

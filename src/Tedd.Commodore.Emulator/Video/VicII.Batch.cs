@@ -19,12 +19,6 @@ public sealed partial class VicII
         }
     }
 
-    /// <summary>The same as <paramref name="cycles"/> calls of <see cref="Clock"/>.</summary>
-    internal void Run(int cycles)
-    {
-        for (; cycles > 0; cycles--) Clock();
-    }
-
     /// <summary>The RASTER register after <paramref name="cycles"/> more cycles.</summary>
     private int RasterAfter(int cycles)
     {
@@ -62,9 +56,7 @@ public sealed partial class VicII
         int best = perLine * lines;
         byte r11 = _regs[0x11];
         byte enable = _regs[0x15];
-        int dma = 0;
-        for (int n = 0; n < 8; n++)
-            if (_sprDma[n]) dma |= 1 << n;
+        int dma = _sprDmaMask;
 
         if (!Irq)
         {

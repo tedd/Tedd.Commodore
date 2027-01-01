@@ -23,6 +23,8 @@ internal sealed class StateDiff
         "CommodoreMachine._todAt", "CommodoreMachine._vicHorizon", "CommodoreMachine._ciaHorizon", "CommodoreMachine._horizon",
         "CommodoreMachine._todTickAt", "CommodoreMachine._lastLineAt", "CommodoreMachine._cpuOffset", "CommodoreMachine._scaledAt",
         "CommodoreMachine._cpuLeads", "CommodoreMachine._allowBurst",
+        "VicII._cellG", "VicII._cellV", "VicII._cellC", "VicII._foreground", "VicII._foregroundColumn", "VicII._foregroundEnd",
+        "VicII._runs", "VicII._runCount",
         "C64Memory._mapVersion", "C64Memory._guard", "C64Memory._guardBank",
     };
 

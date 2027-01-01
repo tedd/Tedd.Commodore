@@ -169,6 +169,19 @@ public sealed partial class VicII : IClockable
     /// <summary>First cycle in which BA is asserted for each sprite on NTSC (6567R8): pointer fetches at 60,62,64,1,3,5,7,9.</summary>
     private static readonly int[] NtscSpriteBaStart = { 57, 59, 61, 63, 65, 2, 4, 6 };
 
+    /// <summary>For each cycle of a line: bit n is set when the DMA of sprite n pulls BA low in it.</summary>
+    private static readonly byte[] PalSpriteBa = SpriteBaTable(SpriteBaStart, PalCyclesPerLine);
+    private static readonly byte[] NtscSpriteBa = SpriteBaTable(NtscSpriteBaStart, NtscCyclesPerLine);
+
+    private static byte[] SpriteBaTable(int[] baStart, int cyclesPerLine)
+    {
+        var table = new byte[NtscCyclesPerLine + 1];
+        for (int n = 0; n < 8; n++)
+            for (int i = 0; i < 5; i++)
+                table[(baStart[n] - 1 + i) % cyclesPerLine + 1] |= (byte)(1 << n);
+        return table;
+    }
+
     private readonly IVicMemory _memory;
 
     // Registers as written ($00-$2E); read-back rules are applied in Peek.
@@ -212,17 +225,16 @@ public sealed partial class VicII : IClockable
 
     // Sprites (3.8)
     private readonly int[] _sprX = new int[8];
-    private readonly bool[] _sprDma = new bool[8];
-    private readonly bool[] _sprDisplay = new bool[8];
-    private readonly bool[] _sprExpFF = new bool[8];
+    private int _sprDmaMask;                             // bit n: DMA of sprite n is on
+    private int _sprDisplayMask;                         // bit n: data of sprite n is displayed
+    private int _sprExpMask;                             // bit n: Y expansion flip-flop of sprite n
+    private int _sprActiveMask;                          // bit n: X matched, shifting out
     private readonly int[] _sprMc = new int[8];
     private readonly int[] _sprMcBase = new int[8];
     private readonly byte[] _sprPointer = new byte[8];
     private readonly uint[] _sprShift = new uint[8];     // 24 bit shift register
-    private readonly bool[] _sprActive = new bool[8];    // X matched, shifting out
     private readonly int[] _sprShifted = new int[8];     // bits shifted out so far
     private readonly int[] _sprSub = new int[8];         // pixel sub counter (X expansion / multicolor)
-    private int _sprDisplayMask;
 
     // Light pen
     private bool _lightPen;
@@ -242,6 +254,7 @@ public sealed partial class VicII : IClockable
     private int _frameHeight = PalFrameHeight;
     private int _lastX = PalLastX;
     private int[] _spriteBaStart = SpriteBaStart;
+    private byte[] _spriteBa = PalSpriteBa;
 
     /// <summary>
     /// The rendered frame buffer (<see cref="CurrentFrameWidth"/> x <see cref="CurrentFrameHeight"/> active ARGB pixels,
@@ -268,6 +281,7 @@ public sealed partial class VicII : IClockable
                 _frameHeight = NtscFrameHeight;
                 _lastX = NtscLastX;
                 _spriteBaStart = NtscSpriteBaStart;
+                _spriteBa = NtscSpriteBa;
             }
             else
             {
@@ -277,6 +291,7 @@ public sealed partial class VicII : IClockable
                 _frameHeight = PalFrameHeight;
                 _lastX = PalLastX;
                 _spriteBaStart = SpriteBaStart;
+                _spriteBa = PalSpriteBa;
             }
             if (_cycle > _cyclesPerLine)
                 _cycle = _cyclesPerLine;
@@ -313,6 +328,7 @@ public sealed partial class VicII : IClockable
     public VicII(IVicMemory memory, bool c128)
     {
         _memory = memory ?? throw new ArgumentNullException(nameof(memory));
+        _spans = memory as IVicSpans;
         _c128 = c128;
         Reset();
     }
@@ -377,13 +393,13 @@ public sealed partial class VicII : IClockable
     public int SpriteX(int n) => _sprX[n & 7];
 
     /// <summary>True while the sprite DMA of sprite <paramref name="n"/> is on (3.8.1 rules 3-5).</summary>
-    public bool SpriteDma(int n) => _sprDma[n & 7];
+    public bool SpriteDma(int n) => (_sprDmaMask >> (n & 7) & 1) != 0;
 
     /// <summary>True while sprite <paramref name="n"/> is in display state, i.e. its data is shifted out (3.8.1 rule 4).</summary>
-    public bool SpriteDisplayed(int n) => _sprDisplay[n & 7];
+    public bool SpriteDisplayed(int n) => (_sprDisplayMask >> (n & 7) & 1) != 0;
 
     /// <summary>Y expansion flip-flop of sprite <paramref name="n"/>; cleared it makes MCBASE stall for one line (3.8.1).</summary>
-    public bool SpriteExpansionFlipFlop(int n) => _sprExpFF[n & 7];
+    public bool SpriteExpansionFlipFlop(int n) => (_sprExpMask >> (n & 7) & 1) != 0;
 
     /// <summary>MC of sprite <paramref name="n"/>: the offset (0..63) of its next s-access within the 64 byte block.</summary>
     public int SpriteMc(int n) => _sprMc[n & 7];
@@ -427,16 +443,13 @@ public sealed partial class VicII : IClockable
         for (int n = 0; n < 8; n++)
         {
             _sprX[n] = 0;
-            _sprDma[n] = false;
-            _sprDisplay[n] = false;
-            _sprExpFF[n] = true;   // 3.8.1 rule 1: set as long as MxYE is cleared
             _sprMc[n] = _sprMcBase[n] = 0;
             _sprPointer[n] = 0;
             _sprShift[n] = 0;
-            _sprActive[n] = false;
             _sprShifted[n] = _sprSub[n] = 0;
         }
-        _sprDisplayMask = 0;
+        _sprDmaMask = _sprDisplayMask = _sprActiveMask = 0;
+        _sprExpMask = 0xFF;        // 3.8.1 rule 1: set as long as MxYE is cleared
         _lightPen = false;
         _lightPenLatched = false;
         _keyboardLines = 7;
@@ -529,9 +542,7 @@ public sealed partial class VicII : IClockable
             case 0x17:
                 _regs[0x17] = value;
                 // 3.8.1 rule 1: the expansion flip-flop is set as long as the MxYE bit is cleared.
-                for (int n = 0; n < 8; n++)
-                    if ((value & (1 << n)) == 0)
-                        _sprExpFF[n] = true;
+                _sprExpMask |= ~value & 0xFF;
                 break;
             case 0x19:
                 _irqFlags &= (byte)~(value & 0x0F);                // 3.12: writing a 1 bit acknowledges that latch
@@ -661,23 +672,15 @@ public sealed partial class VicII : IClockable
                 break;
             case 15:
                 // 3.8.1 rule 7: MCBASE += 2 if the expansion flip-flop is set.
-                for (int n = 0; n < 8; n++)
-                    if (_sprDma[n] && _sprExpFF[n])
-                        _sprMcBase[n] = (_sprMcBase[n] + 2) & 0x3F;
+                AdvanceMcBase(2);
                 RefreshAccess();
                 break;
             case 16:
                 // 3.8.1 rule 8: MCBASE += 1 if the flip-flop is set; DMA off when MCBASE reaches 63. The display
                 // flag is turned off in cycle 58 when the DMA is found off (the last fetched sprite line is still
                 // displayed in this line, which gives the 21 lines of a sprite).
-                for (int n = 0; n < 8; n++)
-                {
-                    if (!_sprDma[n]) continue;
-                    if (_sprExpFF[n])
-                        _sprMcBase[n] = (_sprMcBase[n] + 1) & 0x3F;
-                    if (_sprMcBase[n] == 63)
-                        _sprDma[n] = false;
-                }
+                AdvanceMcBase(1);
+                EndSpriteDma();
                 GraphicsAccess(ecm);
                 break;
             case >= 17 and <= 54:
@@ -686,8 +689,7 @@ public sealed partial class VicII : IClockable
             case 55:
                 GraphicsAccess(ecm);
                 // 3.8.1 rules 1/2: expansion flip-flop inverted in cycle 55 if MxYE is set (set if cleared).
-                for (int n = 0; n < 8; n++)
-                    _sprExpFF[n] = (_regs[0x17] & (1 << n)) == 0 || !_sprExpFF[n];
+                _sprExpMask = (_sprExpMask ^ 0xFF) | (_regs[0x17] ^ 0xFF);
                 SpriteDmaCheck();
                 break;
             case 56:
@@ -698,35 +700,8 @@ public sealed partial class VicII : IClockable
                 Fetch(ecm ? 0x39FF : 0x3FFF);                      // idle access
                 break;
             case 58:
-                // 3.7.2 rule 5: RC = 7 -> idle state and VC -> VCBASE; RC incremented in display state.
-                if (_rc == 7)
-                {
-                    _displayState = false;
-                    _vcBase = _vc;
-                }
-                if (_badLine)
-                    _displayState = true;
-                if (_displayState)
-                    _rc = (_rc + 1) & 7;
-                // 3.8.1 rule 4: MCBASE -> MC; display on when DMA is on and Y matches.
-                for (int n = 0; n < 8; n++)
-                {
-                    _sprMc[n] = _sprMcBase[n];
-                    if (_sprDma[n])
-                    {
-                        if (_regs[(n << 1) | 1] == (byte)_raster)
-                        {
-                            _sprDisplay[n] = true;
-                            _sprDisplayMask |= 1 << n;
-                        }
-                    }
-                    else
-                    {
-                        _sprDisplay[n] = false;
-                        _sprActive[n] = false;
-                        _sprDisplayMask &= ~(1 << n);
-                    }
-                }
+                EndRow();
+                StartSpriteDisplay();
                 if (ntsc) Fetch(ecm ? 0x39FF : 0x3FFF);
                 else SpritePointerAccess(0);
                 break;
@@ -772,14 +747,7 @@ public sealed partial class VicII : IClockable
         bool ba = _badLine && cycle >= 12 && cycle <= 54;
         if (!ba)
         {
-            int[] spriteBaStart = _spriteBaStart;
-            for (int n = 0; n < 8; n++)
-            {
-                if (!_sprDma[n]) continue;
-                int d = cycle - spriteBaStart[n];
-                if (d < 0) d += cyclesPerLine;
-                if (d < 5) { ba = true; break; }
-            }
+            ba = (_spriteBa[cycle] & _sprDmaMask) != 0;
         }
         if (_fastMode) ba = false;                                 // 2 MHz mode: the VIC never takes the bus
         _ba = ba;
@@ -831,14 +799,77 @@ public sealed partial class VicII : IClockable
         for (int n = 0; n < 8; n++)
         {
             int bit = 1 << n;
-            if ((enable & bit) != 0 && !_sprDma[n] && _regs[(n << 1) | 1] == rasterLow)
+            if ((enable & bit & ~_sprDmaMask) != 0 && _regs[(n << 1) | 1] == rasterLow)
             {
-                _sprDma[n] = true;
+                _sprDmaMask |= bit;
                 _sprMcBase[n] = 0;
-                if ((_regs[0x17] & bit) != 0)
-                    _sprExpFF[n] = false;
+                _sprExpMask &= ~(_regs[0x17] & bit);
             }
         }
+    }
+
+    /// <summary>3.8.1 rules 7/8 (cycles 15 and 16): MCBASE moves on when the expansion flip-flop is set.</summary>
+    private void AdvanceMcBase(int step)
+    {
+        for (int mask = _sprDmaMask & _sprExpMask; mask != 0; mask &= mask - 1)
+        {
+            int n = LowestBit(mask);
+            _sprMcBase[n] = (_sprMcBase[n] + step) & 0x3F;
+        }
+    }
+
+    /// <summary>3.8.1 rule 8 (cycle 16): the DMA goes off when MCBASE reaches 63.</summary>
+    private void EndSpriteDma()
+    {
+        for (int mask = _sprDmaMask; mask != 0; mask &= mask - 1)
+        {
+            int n = LowestBit(mask);
+            if (_sprMcBase[n] == 63)
+                _sprDmaMask &= ~(1 << n);
+        }
+    }
+
+    /// <summary>3.7.2 rule 5 (cycle 58): RC = 7 -> idle state and VC -> VCBASE; RC incremented in display state.</summary>
+    private void EndRow()
+    {
+        if (_rc == 7)
+        {
+            _displayState = false;
+            _vcBase = _vc;
+        }
+        if (_badLine)
+            _displayState = true;
+        if (_displayState)
+            _rc = (_rc + 1) & 7;
+    }
+
+    /// <summary>3.8.1 rule 4 (cycle 58): MCBASE -> MC; display on when DMA is on and Y matches.</summary>
+    private void StartSpriteDisplay()
+    {
+        for (int n = 0; n < 8; n++)
+            _sprMc[n] = _sprMcBase[n];
+        int dma = _sprDmaMask;
+        _sprDisplayMask &= dma;
+        _sprActiveMask &= dma;
+        for (int mask = dma; mask != 0; mask &= mask - 1)
+        {
+            int n = LowestBit(mask);
+            if (_regs[(n << 1) | 1] == (byte)_raster)
+                _sprDisplayMask |= 1 << n;
+        }
+    }
+
+    /// <summary>Number of the lowest bit that is set in <paramref name="mask"/> (not 0).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int LowestBit(int mask)
+    {
+#if NET5_0_OR_GREATER
+        return System.Numerics.BitOperations.TrailingZeroCount(mask);
+#else
+        int n = 0;
+        for (; (mask & 1) == 0; mask >>= 1) n++;
+        return n;
+#endif
     }
 
     /// <summary>p-access: sprite pointer from the last 8 bytes of the video matrix (3.8.1; always done).</summary>
@@ -854,7 +885,7 @@ public sealed partial class VicII : IClockable
     /// </summary>
     private void SpriteDataAccess(int n)
     {
-        if (!_sprDma[n]) return;
+        if ((_sprDmaMask & (1 << n)) == 0) return;
         byte data = Fetch((_sprPointer[n] << 6) | _sprMc[n]);
         _sprShift[n] = ((_sprShift[n] << 8) | data) & 0xFFFFFF;
         _sprMc[n] = (_sprMc[n] + 1) & 0x3F;

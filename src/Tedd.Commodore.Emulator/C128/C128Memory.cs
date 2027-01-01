@@ -33,7 +33,7 @@ namespace Tedd.Commodore.Emulator.C128;
 /// with $D000-$DFFF they reach the I/O chips, other ports read/write memory.
 /// </para>
 /// </summary>
-public sealed class C128Memory : IPagedBus, IVicMemory
+public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
 {
     private enum Kind : byte { Ram, Rom, Io, Port, Mmu, Open }
 
@@ -709,6 +709,16 @@ public sealed class C128Memory : IPagedBus, IVicMemory
     }
 
     public byte ReadColor(int address10) => (byte)(ColorRam[_colorVic + (address10 & 0x3FF)] & 0x0F);
+
+    ReadOnlySpan<byte> IVicSpans.VicBlock(int address14)
+    {
+        int block = address14 & 0x3000;
+        if (_ultimax && block == 0x3000 && _romH is { } h) return h.AsSpan(_romHOffset + 0x1000, 0x1000);
+        if (block == 0x1000 && (VicBank & 1) == 0 && !_ultimax) return _char.AsSpan(_charOffset, 0x1000);
+        return Ram.AsSpan((Mmu.VicRamBank << 16) | (VicBank << 14) | block, 0x1000);
+    }
+
+    ReadOnlySpan<byte> IVicSpans.VicColorRam => ColorRam.AsSpan(_colorVic, 0x400);
 
     /// <summary>Offset (0 or $400) of the colour RAM bank the CPU currently sees.</summary>
     public int CpuColorBank => _colorCpu;

@@ -15,7 +15,7 @@ namespace Tedd.Commodore.Emulator.C64;
 /// The C64 address space as seen by the CPU (PLA, 6510 I/O port, I/O chips, color RAM, expansion port) and by the
 /// VIC-II (16K banks with the character ROM shadow). See docs/ARCHITECTURE.md, "C64 memory map" and "Expansion port".
 /// </summary>
-public sealed class C64Memory : IPagedBus, IVicMemory
+public sealed class C64Memory : IPagedBus, IVicMemory, IVicSpans
 {
     // Region mapping (recomputed whenever the 6510 port or the cartridge lines change)
     private enum Map : byte { Ram, Open, RomL, RomH, Basic, Char, Io, Kernal }
@@ -616,6 +616,16 @@ public sealed class C64Memory : IPagedBus, IVicMemory
     }
 
     public byte ReadColor(int address10) => (byte)(ColorRam[address10 & 0x3FF] & 0x0F);
+
+    ReadOnlySpan<byte> IVicSpans.VicBlock(int address14)
+    {
+        int block = address14 & 0x3000;
+        if (_ultimax && block == 0x3000 && _romH is { } h) return h.AsSpan(_romHOffset + 0x1000, 0x1000);
+        if (block == 0x1000 && (VicBank & 1) == 0 && !_ultimax) return _char.AsSpan(0, 0x1000);
+        return Ram.AsSpan((VicBank << 14) | block, 0x1000);
+    }
+
+    ReadOnlySpan<byte> IVicSpans.VicColorRam => ColorRam.AsSpan(0, 0x400);
 
     #endregion
 }
