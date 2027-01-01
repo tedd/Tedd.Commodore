@@ -205,6 +205,14 @@ public sealed class C128 : CommodoreMachine
         CpuCycleAccumulator = 0.0;
     }
 
+    private void StopZ80()
+    {
+        _z80Running = false;
+        _z80Budget = 0;
+        _z80ScaledBudget = 0.0;
+        Cpu.InvalidateCode();       // the Z80 writes to the RAM without telling the 8502
+    }
+
     /// <summary>The instructions of the Z80 that start in this system cycle.</summary>
     private void ClockZ80()
     {
@@ -214,9 +222,7 @@ public sealed class C128 : CommodoreMachine
             while (_z80Budget > 0)
             {
                 _z80Budget -= StepZ80();
-                if (Mmu.Z80Active) continue;
-                _z80Running = false;
-                _z80Budget = 0;
+                if (!Mmu.Z80Active) StopZ80();
             }
             return;
         }
@@ -227,10 +233,7 @@ public sealed class C128 : CommodoreMachine
         while (_z80ScaledBudget >= 1.0)
         {
             _z80ScaledBudget -= StepZ80();
-            if (Mmu.Z80Active) continue;
-            _z80Running = false;
-            _z80Budget = 0;
-            _z80ScaledBudget = 0.0;
+            if (!Mmu.Z80Active) StopZ80();
         }
     }
 

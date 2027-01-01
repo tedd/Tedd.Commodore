@@ -201,6 +201,7 @@ public sealed partial class Cpu6502
         int[] writeBiases = bus.WriteBiases;
         byte[] zpRam = bus.ZeroPageRam;
         int zpOff = bus.ZeroPageOffset;
+        int mapVersion = bus.MapVersion;
 
         if (readPages.Length < 256 || readBiases.Length < 256 || writePages.Length < 256 || writeBiases.Length < 256)
             return;
@@ -240,9 +241,9 @@ public sealed partial class Cpu6502
                 jitCheckMode = 0;
                 if (pc >= 0x0200 && cycles + 16 <= cycleLimit)
                 {
-                    CompiledBlock? jitBlock = (allowCompile || _jitMapVersion != bus.MapVersion)
-                        ? TryGetOrCompileJitBlock(pc, readPages, readBiases, bus.MapVersion, allowCompile)
-                        : (TryLookupValidJitBlockFast(pc) ?? TryGetOrCompileJitBlock(pc, readPages, readBiases, bus.MapVersion, allowCompile: false));
+                    CompiledBlock? jitBlock = (allowCompile || _jitMapVersion != mapVersion)
+                        ? TryGetOrCompileJitBlock(pc, readPages, readBiases, mapVersion, allowCompile)
+                        : (TryLookupValidJitBlockFast(pc) ?? TryGetOrCompileJitBlock(pc, readPages, readBiases, mapVersion, allowCompile: false));
                     if (jitBlock is not null && cycles + jitBlock.MaxPathCycles <= cycleLimit)
                     {
                         var jitState = new JitState
@@ -284,7 +285,7 @@ public sealed partial class Cpu6502
                             if (next is null)
                             {
                                 // Lookup-only: never trigger cold compilation on arbitrary JIT exits
-                                next = TryGetOrCompileJitBlock(jitState.Pc, readPages, readBiases, bus.MapVersion, allowCompile: false);
+                                next = TryGetOrCompileJitBlock(jitState.Pc, readPages, readBiases, mapVersion, allowCompile: false);
                             }
                             if (next is null || jitState.Cycles + next.MaxPathCycles > cycleLimit)
                                 break;
@@ -1625,7 +1626,15 @@ public sealed partial class Cpu6502
             {
                 _mapOrIoTouched = false;
                 codePage = -1;
-                zpOff = bus.ZeroPageOffset;
+                if (bus.MapVersion != mapVersion)
+                {
+                    mapVersion = bus.MapVersion;
+                    readPages = bus.ReadPages;
+                    readBiases = bus.ReadBiases;
+                    writePages = bus.WritePages;
+                    writeBiases = bus.WriteBiases;
+                    zpOff = bus.ZeroPageOffset;
+                }
                 if (Nmi && !_nmiLinePrev)
                     _nmiLatched = true;
                 _nmiLinePrev = Nmi;
@@ -1670,7 +1679,15 @@ public sealed partial class Cpu6502
             opcode = _opcode;
             lastBus = bus.LastBusValue;
             codePage = -1;
-            zpOff = bus.ZeroPageOffset;
+            if (bus.MapVersion != mapVersion)
+            {
+                mapVersion = bus.MapVersion;
+                readPages = bus.ReadPages;
+                readBiases = bus.ReadBiases;
+                writePages = bus.WritePages;
+                writeBiases = bus.WriteBiases;
+                zpOff = bus.ZeroPageOffset;
+            }
 
             if (!CanEnterFastBurst())
                 return;

@@ -155,6 +155,41 @@ public class Vdc8563Tests
         Assert.That(At(3, 1), Is.EqualTo(Vdc8563.Palette[15]));
     }
 
+    /// <summary>The fast drawing of changed rows against the plain one that draws every pixel of every picture.</summary>
+    [Test]
+    public void Changed_Rows_Give_The_Same_Picture_As_All_Pixels([Values(16384, 65536)] int ramSize, [Values(1, 2, 3, 4, 5, 6)] int seed)
+    {
+        var random = new Random(seed);
+        var v = new Vdc8563(ramSize);
+        random.NextBytes(v.Ram);
+        var plain = typeof(Vdc8563).GetMethod("RenderAny", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        bool bitmap = seed % 3 == 0;
+        for (int picture = 0; picture < 400; picture++)
+        {
+            switch (random.Next(12))
+            {
+                case 0: Set(v, 26, (byte)random.Next(256)); break;                  // colours
+                case 1: Set(v, 10, (byte)random.Next(128)); break;                  // cursor
+                case 2: Set(v, 14, (byte)random.Next(8)); Set(v, 15, (byte)random.Next(256)); break;
+                case 3: Set(v, 24, (byte)random.Next(128)); break;                  // reverse, speed of the blinking
+                case 4: Set(v, 25, (byte)((bitmap ? 0x80 : 0) | random.Next(seed % 3 == 1 ? 2 : 4) << 5)); break;
+                case 5: Set(v, 29, (byte)random.Next(10)); break;
+                case 6: Set(v, random.Next(2) == 0 ? 12 : 20, (byte)random.Next(seed % 3 == 1 ? 2 : 256)); break;
+                case 7: Set(v, 28, (byte)random.Next(256)); break;
+                case 8 when random.Next(4) == 0: Set(v, random.Next(2) == 0 ? 9 : 6, (byte)random.Next(36)); break;
+                case 9 when random.Next(4) == 0: Set(v, random.Next(2) == 0 ? 1 : 27, (byte)random.Next(90)); break;
+                case 10 when random.Next(8) == 0: Set(v, 22, (byte)random.Next(256)); break;
+                case 11 when random.Next(3) == 0: Set(v, 22, 0x78); Set(v, 9, 7); Set(v, 6, 25); Set(v, 1, 80); Set(v, 27, 0); break;
+            }
+            for (int i = random.Next(3); i > 0; i--)
+                v.Ram[random.Next(2) == 0 ? random.Next(ramSize) : random.Next(0x1000)] = (byte)random.Next(256);
+            for (long frame = v.FrameCount; v.FrameCount == frame;) v.Clock();
+            var drawn = (uint[])v.Frame.Clone();
+            plain.Invoke(v, null);
+            Assert.That(drawn.AsSpan().SequenceEqual(v.Frame), Is.True, $"picture {picture}");
+        }
+    }
+
     [Test]
     public void Screen_Text_Helper_Reads_Rows()
     {

@@ -87,31 +87,52 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
     // 8502 on-chip port ($0000 = DDR, $0001 = data)
     private byte _portDdr, _portData, _portFloating;
 
-    // Page tables: read source (null = special, see _kind) and write target (null = special)
-    // Biases store targetOffset - (page << 8) so arr[bias + address] needs no low-byte mask.
-    private readonly byte[]?[] _rd = new byte[256][];
-    private readonly int[] _rdBias = new int[256];
-    private readonly byte[]?[] _wr = new byte[256][];
-    private readonly int[] _wrBias = new int[256];
-    // The same write targets without the pages that the VIC reads (see SetWriteGuard).
-    private readonly byte[]?[] _wrAll = new byte[256][];
-    private ulong _guard;
-    private int _guardBase;     // the first page of the VIC bank in the RAM
+    /// <summary>
+    /// The page tables for one value of the configuration register (C128 mode) or of the port lines (C64 mode). The
+    /// KERNAL and BASIC change that value all the time, so the tables stay until the rest of the layout changes.
+    /// </summary>
+    private sealed class Map
+    {
+        // Read source (null = special, see Kinds) and write target (null = special). Biases store
+        // targetOffset - (page << 8) so arr[bias + address] needs no low-byte mask.
+        public readonly byte[]?[] Read = new byte[256][];
+        public readonly int[] ReadBias = new int[256];
+        public readonly byte[]?[] Write = new byte[256][];
+        public readonly int[] WriteBias = new int[256];
+        // The same write targets with the pages that the VIC reads (see SetWriteGuard).
+        public readonly byte[]?[] WriteAll = new byte[256][];
+        public readonly Kind[] Kinds = new Kind[256];
+        // What is behind the special pages 0 and $FF.
+        public int Ram0Offset, RamFFBias, RomFFBias;
+        public byte[]? RomFF;
+        public int Layout = -1;             // _layout at the time when the tables were made
+        public int Version;                 // IPagedBus.MapVersion
+        public ulong Guard;                 // the guard that is in Write
+        public int GuardBase;
+    }
+
+    private readonly Map?[] _maps = new Map?[256];
+    private Map _map = null!;
+    private int _layout;                    // counts the changes that make all maps invalid
+    private long _layoutKey = -1;
     private int _mapVersion;
-    private readonly Kind[] _kind = new Kind[256];
-    // RAM behind the special pages 0 and $FF
-    private byte[] _ram0 = null!, _ramFF = null!;
-    private int _ram0Off, _ramFFBias;
-    private byte[]? _romFF;
-    private int _romFFBias;
+
+    // The members of _map.
+    private byte[]?[] _rd = null!, _wr = null!, _wrAll = null!;
+    private int[] _rdBias = null!, _wrBias = null!;
+    private Kind[] _kind = null!;
+    private int _ram0Off;
+
+    private ulong _guard;
+    private int _guardBase;                 // the first page of the VIC bank in the RAM
 
     byte[]?[] IPagedBus.ReadPages => _rd;
     int[] IPagedBus.ReadBiases => _rdBias;
     byte[]?[] IPagedBus.WritePages => _wr;
     int[] IPagedBus.WriteBiases => _wrBias;
-    byte[] IPagedBus.ZeroPageRam => _ram0;
+    byte[] IPagedBus.ZeroPageRam => Ram;
     int IPagedBus.ZeroPageOffset => _ram0Off;
-    int IPagedBus.MapVersion => _mapVersion;
+    int IPagedBus.MapVersion => _map.Version;
     byte IPagedBus.LastBusValue { get => LastBusValue; set => LastBusValue = value; }
     Action? IPagedBus.IoAccessed { get => IoAccessed; set => IoAccessed = value; }
     private bool _z80Bios;
@@ -166,6 +187,7 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
     {
         Mmu.ExromAsserted = !(_expansion?.Exrom ?? true);
         Mmu.GameAsserted = !(_expansion?.Game ?? true);
+        _layout++;
         UpdateMap();
     }
 
@@ -219,16 +241,10 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
 
     #region Map
 
-    /// <summary>Rebuilds the page tables from the MMU, the 8502 port and the cartridge lines.</summary>
+    /// <summary>Selects the page tables for the MMU and the 8502 port, and makes them if necessary.</summary>
     private void UpdateMap()
     {
-        _mapVersion++;
-        _romL = _expansion?.RomL;
-        _romLOffset = _expansion?.RomLOffset ?? 0;
-        _romH = _expansion?.RomH;
-        _romHOffset = _expansion?.RomHOffset ?? 0;
         bool c64 = Mmu.C64Mode;
-        int bank = Mmu.RamBank;
         byte port = PortLevels();
         _colorCpu = (port & 1) != 0 ? 0 : 0x400;
         int colorVic = (port & 2) != 0 ? 0 : 0x400;
@@ -238,6 +254,49 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
             _colorVic = colorVic;
         }
         _charOffset = c64 ? 0 : C128RomSet.C128CharOffset;
+
+        // Everything that the tables depend on but the index and the expansion port.
+        var mmu = Mmu.Registers;
+        long layoutKey = mmu[Mmu8722.RegRcr] | (long)mmu[Mmu8722.RegP0L] << 8 | (long)mmu[Mmu8722.RegP0H] << 16
+            | (long)mmu[Mmu8722.RegP1L] << 24 | (long)mmu[Mmu8722.RegP1H] << 32 | (c64 ? 0x100L | Mmu.Cr : 0) << 40;
+        if (layoutKey != _layoutKey)
+        {
+            _layoutKey = layoutKey;
+            _layout++;
+        }
+
+        int index = c64 ? port & 7 : Mmu.Cr;
+        Map map = _maps[index] ??= new Map();
+        if (ReferenceEquals(map, _map) && map.Layout == _layout) return;
+        _map = map;
+        _rd = map.Read;
+        _rdBias = map.ReadBias;
+        _wr = map.Write;
+        _wrBias = map.WriteBias;
+        _wrAll = map.WriteAll;
+        _kind = map.Kinds;
+        if (map.Layout != _layout) BuildMap(map, c64, port);
+        _ram0Off = map.Ram0Offset;
+
+        // The Z80 BIOS (ROM at $D000) is mapped to $0000-$0FFF while RAM bank 0 is selected, whatever the other
+        // configuration bits say (the boot BIOS switches to an all-RAM configuration in its second instruction and
+        // keeps executing from ROM); with bank 1 selected the Z80 sees bank 1 RAM there, which is where CP/M
+        // keeps its page zero and TPA.
+        _z80Bios = !c64 && Mmu.RamBank == 0;
+        ApplyGuard();
+        Lagging?.AfterMapChange();
+    }
+
+    /// <summary>Makes the page tables from the MMU, the 8502 port and the cartridge lines.</summary>
+    private void BuildMap(Map map, bool c64, byte port)
+    {
+        map.Layout = _layout;
+        map.Version = ++_mapVersion;
+        _romL = _expansion?.RomL;
+        _romLOffset = _expansion?.RomLOffset ?? 0;
+        _romH = _expansion?.RomH;
+        _romHOffset = _expansion?.RomHOffset ?? 0;
+        int bank = Mmu.RamBank;
 
         // RAM everywhere first, honouring the common area (always bank 0).
         for (int p = 0; p < 256; p++)
@@ -255,8 +314,7 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
         else BuildC128Overlay();
 
         // The processor port is always at $0000/$0001 (page 0 becomes special, its RAM is kept aside).
-        _ram0 = _rd[0]!;
-        _ram0Off = _rdBias[0];
+        map.Ram0Offset = _rdBias[0];
         _rd[0] = null;
         _wr[0] = null;
         _kind[0] = Kind.Port;
@@ -264,26 +322,16 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
         // The MMU window at $FF00-$FF04 is always visible in C128 mode.
         if (!c64)
         {
-            _romFF = _kind[0xFF] == Kind.Rom ? _rd[0xFF] : null;
-            _romFFBias = _rdBias[0xFF];
-            _ramFF = _wr[0xFF]!;
-            _ramFFBias = _wrBias[0xFF];
+            map.RomFF = _kind[0xFF] == Kind.Rom ? _rd[0xFF] : null;
+            map.RomFFBias = _rdBias[0xFF];
+            map.RamFFBias = _wrBias[0xFF];
             _rd[0xFF] = null;
             _wr[0xFF] = null;
             _kind[0xFF] = Kind.Mmu;
         }
 
-        // The Z80 BIOS (ROM at $D000) is mapped to $0000-$0FFF while RAM bank 0 is selected, whatever the other
-        // configuration bits say (the boot BIOS switches to an all-RAM configuration in its second instruction and
-        // keeps executing from ROM); with bank 1 selected the Z80 sees bank 1 RAM there, which is where CP/M
-        // keeps its page zero and TPA.
-        _z80Bios = !c64 && Mmu.RamBank == 0;
         Array.Copy(_wr, _wrAll, 256);
-        if (Lagging is { } machine)
-        {
-            if (_guard != 0) ApplyGuard();
-            machine.AfterMapChange();
-        }
+        map.Guard = 0;
     }
 
     /// <summary>
@@ -296,18 +344,21 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
         int first = (Mmu.VicRamBank << 8) | (VicBank << 6);
         // The VIC sees the character ROM here, which no write changes.
         if ((VicBank & 1) == 0 && !_ultimax) bankPages &= ~0x00000000FFFF0000UL;
-        if (bankPages != _guard || first != _guardBase)
-        {
-            if (_guard != 0) Array.Copy(_wrAll, _wr, 256);
-            _guard = bankPages;
-            _guardBase = first;
-            if (_guard != 0) ApplyGuard();
-        }
+        _guard = bankPages;
+        _guardBase = first;
+        ApplyGuard();
         return !IsGuarded(_ram0Off) && !(_wrAll[1] is not null && IsGuarded(_wrBias[1] + 0x100));
     }
 
+    /// <summary>Brings the write table of the current map in line with the guard.</summary>
     private void ApplyGuard()
     {
+        Map map = _map;
+        if (_guard == map.Guard && (_guardBase == map.GuardBase || _guard == 0)) return;
+        if (map.Guard != 0) Array.Copy(_wrAll, _wr, 256);
+        map.Guard = _guard;
+        map.GuardBase = _guardBase;
+        if (_guard == 0) return;
         for (int page = 1; page < 256; page++)
             if (_wrAll[page] is not null && IsGuarded(_wrBias[page] + (page << 8))) _wr[page] = null;
     }
@@ -506,12 +557,12 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
             case Kind.Port:
                 if (address == 0) return _portDdr;
                 if (address == 1) return PortLevels();
-                return _ram0[_ram0Off + address];
+                return Ram[_ram0Off + address];
             case Kind.Io:
                 return ReadIo(address, peek);
             case Kind.Mmu:
                 if ((address & 0xFF) < 5) return Mmu.ReadWindow(address & 0xFF);
-                return _romFF is { } rom ? rom[_romFFBias + address] : _ramFF[_ramFFBias + address];
+                return _map.RomFF is { } rom ? rom[_map.RomFFBias + address] : Ram[_map.RamFFBias + address];
             default:
                 if (!peek) Lagging?.BeforeOpenBusRead();
                 return LastBusValue;
@@ -643,7 +694,7 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
                 }
                 else
                 {
-                    Store(_ramFFBias + address, value);
+                    Store(_map.RamFFBias + address, value);
                 }
                 return;
             default:
@@ -726,7 +777,7 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
         if (address < 0x1000)
         {
             if (_z80Bios) v = _kernal[C128RomSet.Z80BiosOffset + address];
-            else if (address < 0x100) v = _ram0[_ram0Off + address];
+            else if (address < 0x100) v = Ram[_ram0Off + address];
             else v = ReadInternal(address, peek: false);
         }
         else

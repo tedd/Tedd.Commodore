@@ -29,7 +29,7 @@ internal sealed class StateDiff
         "Drive1541._chipsAt", "Drive1541._horizon", "Drive1541._cpuOffset",
         "CommodoreMachine._cpuShift", "CommodoreMachine._aheadRatio", "C128._vdcAt", "C128._chipsLag",
         "C64Memory._mapVersion", "C64Memory._guard", "C64Memory._guardBank",
-        "C128Memory._mapVersion", "C128Memory._guard", "C128Memory._guardBase",
+        "C128Memory._mapVersion", "C128Memory._guard", "C128Memory._guardBase", "C128Memory._maps", "C128Memory._map", "C128Memory._layout",
     };
 
     private readonly HashSet<object> _seen = new(ReferenceEqualityComparer.Instance);

@@ -1,4 +1,9 @@
 using System;
+#if NET8_0_OR_GREATER
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+#endif
 using Tedd.Commodore.Emulator.Bus;
 
 namespace Tedd.Commodore.Emulator.Video;
@@ -80,6 +85,7 @@ public sealed class Vdc8563 : IClockable
     {
         if (ramSize != 16384 && ramSize != 65536) throw new ArgumentOutOfRangeException(nameof(ramSize), "VDC RAM is 16K or 64K");
         Ram = new byte[ramSize];
+        _drawnRam = new byte[ramSize];
         Reset();
     }
 
@@ -132,6 +138,7 @@ public sealed class Vdc8563 : IClockable
         _frameCounter = 0;
         _pendingRender = false;
         Array.Fill(Frame, Palette[0]);
+        _drawnPhase = -1;
     }
 
     #region Registers
@@ -269,6 +276,157 @@ public sealed class Vdc8563 : IClockable
     /// <summary>Renders the whole picture from the current registers and RAM into <see cref="Frame"/>.</summary>
     public void Render()
     {
+        // The picture of a quiet screen stays as it is. The registers of the CPU's access to the RAM and those
+        // without a function here do not count.
+        int phase = _frameCounter & 0x38;       // blinking characters and the cursor
+        bool all = _drawnPhase < 0 || !_regs.AsSpan(0, 16).SequenceEqual(_drawnRegs.AsSpan(0, 16))
+            || !_regs.AsSpan(20, 10).SequenceEqual(_drawnRegs.AsSpan(20, 10));
+        bool sameRam = Ram.AsSpan().SequenceEqual(_drawnRam);
+        if (!all && sameRam && phase == _drawnPhase) return;
+        if (!DrawCells(all, phase != _drawnPhase)) RenderAny();
+        _drawnPhase = phase;
+        _regs.CopyTo(_drawnRegs, 0);
+        if (!sameRam) Ram.CopyTo(_drawnRam, 0);
+    }
+
+    // What the last picture was made of.
+    private readonly byte[] _drawnRam;
+    private readonly byte[] _drawnRegs = new byte[RegisterCount];
+    private int _drawnPhase = -1;
+
+#if NET8_0_OR_GREATER
+    /// <summary>True when these bytes of the RAM are not the ones of the last picture.</summary>
+    private bool IsNew(int address, int count)
+    {
+        address &= Ram.Length - 1;
+        return address + count > Ram.Length || !Ram.AsSpan(address, count).SequenceEqual(_drawnRam.AsSpan(address, count));
+    }
+
+    /// <summary>
+    /// The common case: characters or bytes of 8 pixels. Draws the rows that changed (<paramref name="all"/>: every
+    /// row and the border), whole scan lines and eight pixels at a time. <paramref name="blink"/>: what blinks can be
+    /// on where it was off. Returns false for the modes that <see cref="RenderAny"/> draws.
+    /// </summary>
+    private bool DrawCells(bool all, bool blink)
+    {
+        bool bitmap = (_regs[25] & 0x80) != 0;
+        int columns = Math.Min(Columns, DisplayWidth / 8);
+        if (!Vector256.IsHardwareAccelerated || CharTotalWidth != 8 || CharDisplayedWidth != 8 || (_regs[25] & 0x10) != 0)
+            return false;
+
+        byte[] ram = Ram;
+        int mask = ram.Length - 1;
+        bool attributes = (_regs[25] & 0x40) != 0;
+        int reverseScreen = (_regs[24] & 0x40) != 0 ? 0xFF : 0;
+        bool blinkPhase = (_frameCounter & ((_regs[24] & 0x20) != 0 ? 8 : 16)) != 0;
+        int charHeight = CharHeight, rows = Rows, stride = RowStride, bytesPerChar = BytesPerCharacter;
+        int displayBase = DisplayBase, attributeBase = AttributeBase, charBase = CharacterBase;
+        int cursorColumn = bitmap || !CursorVisible ? -1 : CursorAddress;
+        int cursorStart = _regs[10] & 0x1F, cursorEnd = _regs[11] & 0x1F, underlineLine = _regs[29] & 0x1F;
+        int foreground = _regs[26] >> 4, background = _regs[26] & 0x0F;
+
+        ref uint pixels = ref MemoryMarshal.GetArrayDataReference(Frame);
+        uint border = Palette[background];
+        int height = Math.Min(rows * charHeight, DisplayHeight);
+        if (!bitmap && !all) all = IsNew(charBase, 512 * bytesPerChar);
+        if (all)
+        {
+            Frame.AsSpan(0, DisplayY * FrameWidth).Fill(border);
+            Frame.AsSpan((DisplayY + height) * FrameWidth).Fill(border);
+            for (int y = 0; y < height; y++)
+            {
+                int start = (DisplayY + y) * FrameWidth;
+                Frame.AsSpan(start, DisplayX).Fill(border);
+                Frame.AsSpan(start + DisplayX + columns * 8, FrameWidth - DisplayX - columns * 8).Fill(border);
+            }
+        }
+
+        // For each column: the two colours and the address of the glyph; one bit per column for the effects.
+        Span<Vector256<uint>> on = stackalloc Vector256<uint>[80], off = stackalloc Vector256<uint>[80];
+        Span<int> glyphs = stackalloc int[80];
+        Span<byte> invert = stackalloc byte[80], keep = stackalloc byte[80], under = stackalloc byte[80];
+        Vector256<uint> bits = Vector256.Create(0x80u, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01);
+
+        for (int y = 0; y < height; y++)
+        {
+            int line = y % charHeight, row = y / charHeight;
+            if (line == 0)
+            {
+                int firstCell = displayBase + row * stride, firstAttribute = attributeBase + row * stride;
+                if (!all)
+                {
+                    bool changed = attributes && IsNew(firstAttribute, columns);
+                    for (int i = 0; i < (bitmap ? charHeight : 1) && !changed; i++) changed = IsNew(bitmap ? displayBase + (y + i) * stride : firstCell, columns);
+                    if (blink && !bitmap && !changed)
+                    {
+                        changed = (uint)(CursorAddress - firstCell) < (uint)columns;
+                        for (int column = 0; attributes && column < columns; column++) changed |= (ram[(firstAttribute + column) & mask] & 0x10) != 0;
+                    }
+                    if (!changed)
+                    {
+                        y += charHeight - 1;
+                        continue;
+                    }
+                }
+                for (int column = 0; column < columns; column++)
+                {
+                    int attribute = attributes ? ram[(attributeBase + row * stride + column) & mask] : 0;
+                    int fg = foreground, bg = background, flip = reverseScreen;
+                    byte shown = 0xFF, line8 = 0;
+                    if (bitmap)
+                    {
+                        if (attributes) { fg = attribute >> 4; bg = attribute & 0x0F; }
+                    }
+                    else
+                    {
+                        if (attributes)
+                        {
+                            fg = attribute & 0x0F;
+                            if ((attribute & 0x40) != 0) flip ^= 0xFF;
+                            if ((attribute & 0x20) != 0) line8 = 0xFF;
+                            if ((attribute & 0x10) != 0 && blinkPhase) shown = 0;
+                        }
+                        glyphs[column] = charBase + (ram[(displayBase + row * stride + column) & mask] + ((attribute & 0x80) << 1)) * bytesPerChar;
+                    }
+                    on[column] = Vector256.Create(Palette[fg]);
+                    off[column] = Vector256.Create(Palette[bg]);
+                    invert[column] = (byte)flip;
+                    keep[column] = shown;
+                    under[column] = line8;
+                }
+            }
+
+            bool cursorLine = line >= cursorStart && line <= cursorEnd, underline = line == underlineLine;
+            int first = displayBase + row * stride;
+            ref uint target = ref Unsafe.Add(ref pixels, (DisplayY + y) * FrameWidth + DisplayX);
+            for (int column = 0; column < columns; column++)
+            {
+                int pattern = bitmap ? ram[(displayBase + y * stride + column) & mask]
+                    : line < bytesPerChar ? ram[(glyphs[column] + line) & mask] : 0;
+                pattern &= keep[column];
+                if (underline) pattern |= under[column];
+                pattern ^= invert[column];
+                if (cursorLine && first + column == cursorColumn) pattern ^= 0xFF;
+                var set = Vector256.Equals(Vector256.Create((uint)pattern) & bits, bits);
+                Vector256.ConditionalSelect(set, on[column], off[column]).StoreUnsafe(ref target, (nuint)(uint)(column * 8));
+            }
+        }
+        return true;
+    }
+#else
+    private static bool DrawCells(bool all, bool blink) => false;
+#endif
+
+    private bool CursorVisible => ((_regs[10] >> 5) & 3) switch
+    {
+        0 => true,
+        1 => false,
+        2 => (_frameCounter & 16) != 0,
+        _ => (_frameCounter & 32) != 0,
+    };
+
+    private void RenderAny()
+    {
         var frame = Frame;
         uint background = Palette[_regs[26] & 0x0F];
         Array.Fill(frame, background);
@@ -293,14 +451,7 @@ public sealed class Vdc8563 : IClockable
         int charBase = CharacterBase;
         int bytesPerChar = BytesPerCharacter;
         int cursorAddress = CursorAddress;
-        int cursorMode = (_regs[10] >> 5) & 3;
-        bool cursorVisible = cursorMode switch
-        {
-            0 => true,
-            1 => false,
-            2 => (_frameCounter & 16) != 0,
-            _ => (_frameCounter & 32) != 0,
-        };
+        bool cursorVisible = CursorVisible;
         int cursorStart = _regs[10] & 0x1F, cursorEnd = _regs[11] & 0x1F;
         int underlineLine = _regs[29] & 0x1F;
         int defaultFg = _regs[26] >> 4;
