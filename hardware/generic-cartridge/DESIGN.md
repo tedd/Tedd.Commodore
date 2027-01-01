@@ -69,7 +69,13 @@ GAME, IRQ, NMI and RESET lines, and buttons.
 
 Expansion port pins (top row 1-22, bottom row A-Z): 1 GND, 2-3 +5V, 4 IRQ, 5 R/W, 6 DOT CLOCK, 7 I/O1, 8 GAME,
 9 EXROM, 10 I/O2, 11 ROML, 12 BA, 13 DMA, 14-21 D7-D0, 22 GND; A GND, B ROMH, C RESET, D NMI, E PHI2, F-Y A15-A0
-(no G, I, O, Q), Z GND. Which row is the component side must be confirmed against a real cartridge before layout.
+(no G, I, O, Q), Z GND.
+
+Orientation (read from the board files of OpenC64Cart, KungFuFlash and c64-uni-cart, which agree): row 1-22 is on
+the top side, which is the component side; row A-Z is on the bottom side. Seen from the top with the contacts toward
+the viewer, contact 1 is at the left and 22 at the right; A is below 1 and Z below 22. The centres of contacts 1 and
+22 are 2.54 mm from the board edges. OpenC64Cart marks 35.56 mm from the contact edge as the depth that is inside the
+computer. OpenC64Cart has no licence file: use its dimensions, do not copy its footprint file.
 
 ## Where the board differs from the emulator
 
