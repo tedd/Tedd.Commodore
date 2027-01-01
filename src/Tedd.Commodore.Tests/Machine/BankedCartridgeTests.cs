@@ -286,6 +286,17 @@ public class BankedCartridgeTests
         Assert.That(file.Chips[1].LoadAddress, Is.EqualTo(0x8000));
     }
 
+    [Test]
+    public void Normal_cartridge_files_with_known_defects_load()
+    {
+        byte[] crt = MediaBuilder.BuildNormalCrt("N", Filled(8192, 7));
+        var cut = CrtFile.CreateDevice(crt.AsSpan(0, crt.Length - 100).ToArray());
+        Assert.That(cut.RomL![0], Is.EqualTo(7), "the last packet is cut short");
+        var header20 = CrtFile.CreateDevice(Patch(crt, 0x13, 0x20));
+        Assert.That(header20.RomL![0], Is.EqualTo(7), "the header gives the length $20");
+        Assert.That(CrtFile.Parse(Patch(crt, 0x13, 0x20)).Chips.Count, Is.EqualTo(1));
+    }
+
     private static byte[] Patch(byte[] data, int at, byte value)
     {
         var copy = (byte[])data.Clone();
@@ -427,6 +438,74 @@ public class BankedCartridgeTests
         Assert.That(new[] { ram[0x0400], ram[0x0401], ram[0x0402] }, Is.EqualTo(new byte[] { 0xA1, 0xA0, 0x5A }));
     }
 
+    public enum RunMode { Clock, RunFrame, ScaledCpu }
+
+    // Starts the CPU at $8000 and runs at least the given number of system cycles.
+    private static void RunFrom8000(DevToolsHost host, RunMode mode, int cycles)
+    {
+        if (mode == RunMode.ScaledCpu) Ok(host, "clock_set", "{\"mhz\":63.055872,\"scaling\":\"cpu\"}");
+        Ok(host, "cpu_set", "{\"pc\":\"$8000\"}");
+        if (mode == RunMode.RunFrame)
+        {
+            long end = host.Machine.Cycles + cycles;
+            while (host.Machine.Cycles < end) host.Machine.RunFrame();
+        }
+        else
+        {
+            for (int i = 0; i < cycles; i++) host.Machine.Clock();
+        }
+    }
+
+    // The cartridge code itself runs in ROML: each opcode fetch goes through the watched window.
+    [TestCase(RunMode.Clock)]
+    [TestCase(RunMode.RunFrame)]
+    [TestCase(RunMode.ScaledCpu)]
+    public void Zaxxon_code_in_ROML_selects_the_bank(RunMode mode)
+    {
+        byte[] rom = Filled(4096, 0xEA);
+        new byte[] { 0x78, 0x4C, 0x10, 0x90 }.CopyTo(rom, 0);                                           // sei, jmp $9010
+        new byte[] { 0xAD, 0x00, 0xA0, 0x8D, 0x00, 0x04, 0x4C, 0x20, 0x80 }.CopyTo(rom, 0x10);        // lda $a000, sta $0400, jmp $8020
+        new byte[] { 0xAD, 0x00, 0xA0, 0x8D, 0x01, 0x04, 0x4C, 0x26, 0x80 }.CopyTo(rom, 0x20);        // lda $a000, sta $0401, jmp *
+        var chips = new[] { new CrtChip(0x8000, rom, 0), new CrtChip(0xA000, Filled(8192, 0xA0), 0), new CrtChip(0xA000, Filled(8192, 0xA1), 1) };
+        using var host = Host();
+        host.Session.AttachCartridge(MediaBuilder.BuildCrt("TEST", chips, false, false, (int)CartridgeHardware.Zaxxon), "test");
+        RunFrom8000(host, mode, 500);
+        Assert.That(new[] { host.Machine.Ram[0x0400], host.Machine.Ram[0x0401] }, Is.EqualTo(new byte[] { 0xA1, 0xA0 }));
+    }
+
+    // 1,280 cycles of code in the ROM (the ROM must stay on), then more than 512 cycles in RAM (the ROM goes off).
+    [TestCase(RunMode.Clock)]
+    [TestCase(RunMode.RunFrame)]
+    public void Epyx_FastLoad_code_in_ROML_holds_the_ROM_on(RunMode mode)
+    {
+        byte[] rom = Filled(8192, 0xEA);
+        new byte[] { 0x78, 0xA2, 0x00, 0xE8, 0xD0, 0xFD, 0xA9, 0xE5, 0x8D, 0x00, 0x04, 0x4C, 0x00, 0xC0 }.CopyTo(rom, 0);
+        using var host = Host();
+        host.Session.AttachCartridge(MediaBuilder.BuildCrt("TEST", new[] { new CrtChip(0x8000, rom) }, false, true, (int)CartridgeHardware.EpyxFastLoad), "test");
+        host.Machine.Ram[0x8000] = 0x11;
+        Ok(host, "assemble", System.Text.Json.JsonSerializer.Serialize(new
+        {
+            source = """
+                * = $C000
+                      ldy #3
+                      ldx #0
+                wait: dex
+                      bne wait
+                      dey
+                      bne wait
+                      lda $8000
+                      sta $0401
+                      lda $de00
+                      lda $8000
+                      sta $0402
+                stop: jmp stop
+                """,
+        }));
+        RunFrom8000(host, mode, 8000);
+        var ram = host.Machine.Ram;
+        Assert.That(new[] { ram[0x0400], ram[0x0401], ram[0x0402] }, Is.EqualTo(new byte[] { 0xE5, 0x11, 0x78 }));
+    }
+
     [Test]
     public void Epyx_FastLoad_switches_off_after_512_cycles_without_a_read()
     {
@@ -487,6 +566,20 @@ public class BankedCartridgeTests
         for (int i = 0; i < 100; i++) session.Machine.RunFrame();
         Assert.That(session.C128!.C64Mode, Is.True);
         Assert.That(session.Machine.Ram[0x02], Is.EqualTo(0xB1));
+    }
+
+    // The start-up code of the Z80 selects C64 mode when the Commodore key is down; no cartridge is needed.
+    [Test]
+    public void C128_with_the_Commodore_key_at_reset_starts_BASIC_V2()
+    {
+        var session = new EmulatorSession(C128SystemTests.Roms(), attachDrive: false);
+        session.Machine.Reset(hard: true);
+        session.Machine.Keyboard.Press(C64Key.Commodore);
+        for (int i = 0; i < 60; i++) session.Machine.RunFrame();
+        session.Machine.Keyboard.Release(C64Key.Commodore);
+        for (int i = 0; i < 200; i++) session.Machine.RunFrame();
+        Assert.That(session.C128!.C64Mode, Is.True);
+        Assert.That(session.Machine.GetScreenText(), Does.Contain("BASIC V2"));
     }
 
     [Test]

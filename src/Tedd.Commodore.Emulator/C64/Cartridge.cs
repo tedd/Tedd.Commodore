@@ -64,6 +64,8 @@ public sealed class Cartridge : ExpansionDevice
     {
         if (!IsCrt(data)) throw new InvalidDataException("Not a CRT file");
         int headerLength = ReadBE32(data, 0x10);
+        // Some files give $20 as the header length; the CHIP packets begin at $40 in those files too.
+        if (headerLength is >= 0 and < 0x40) headerLength = 0x40;
         int type = (data[0x16] << 8) | data[0x17];
         if (type != 0)
             throw new NotSupportedException($"CRT hardware type {type} is not a normal cartridge (type 0); CrtFile.CreateDevice loads the other types");

@@ -84,9 +84,11 @@ public sealed class CrtFile
     /// </summary>
     public static ExpansionDevice CreateDevice(byte[] data, string fallbackName = "cartridge")
     {
-        var file = Parse(data);
-        if (file.HardwareType == 0) return Cartridge.FromCrt(data, fallbackName);
-        return new BankedCartridge(file, fallbackName);
+        if (data is null) throw new ArgumentNullException(nameof(data));
+        if (!IsCrt(data)) throw new InvalidDataException("Not a CRT file");
+        // A normal cartridge goes to its own loader, which also accepts a file whose last packet is cut short.
+        if (((data[0x16] << 8) | data[0x17]) == 0) return Cartridge.FromCrt(data, fallbackName);
+        return new BankedCartridge(Parse(data), fallbackName);
     }
 
     /// <summary>Loads a .CRT file or a raw ROM image (4K/8K/16K) from disk.</summary>
