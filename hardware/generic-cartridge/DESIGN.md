@@ -1,121 +1,164 @@
-# Generic co-processor cartridge: design proposal
+# Generic co-processor cartridge (RP2350B)
 
-Status: a proposal. There is no schematic, no layout and no manufacturing file yet. Nothing in this document was
-built or measured. Do not order a board from it.
+Status: **prototype design, not complete. Do not order a board from it.** The schematic is complete and passes the
+electrical rule check. The board has its outline, all parts at their positions and all nets, but **no tracks**.
+Nothing in this directory was built or measured, and the firmware does not exist.
 
 The aim is one cartridge board for the C64 and C128 expansion port that a hobbyist can order assembled (PCBWay or a
 similar service) and that does what the emulated co-processor cartridge does (`docs/COPROCESSOR.md`): a RISC-V
 microcontroller beside the 6510, registers in I/O 1, a RAM window in I/O 2, the ROML and ROMH windows, the EXROM,
-GAME, IRQ, NMI and RESET lines, and buttons.
+GAME, IRQ, NMI, RESET and DMA lines, and buttons.
 
-## Two facts that decide the design
+## Why an RP2350 and not an ESP32
 
-1. **The microcontroller cannot drive the bus itself.** A 6510 read needs valid data about 200 to 300 ns after the
-   address and the select line are valid. The measured interrupt latency of an ESP32 is 2 µs at best and more with
-   the radio on (forum measurements), which is longer than one full bus cycle. The PARLIO documentation shows no
-   mode that answers an address-dependent read; LCD_CAM was not verified. Each ESP32 cartridge project that was found puts
-   programmable logic between the bus and the module, and none was shown to work without it. The designs that do
-   work without logic use other processors (Kung Fu Flash: STM32F4 with a timer capture on PHI2; RP2040: PIO).
-   **Thus the board has an FPGA and a static RAM between the port and the module.**
-2. **No Espressif part is "RISC-V, 240 MHz, 2 cores, 64 MiB".** The emulator default is an upper limit, not a part.
+A 6510 read needs valid data about 200 to 300 ns after the address and the select line are valid, and the answer
+depends on the address. The 6510 does not wait.
 
-   | Part | Core | Clock | Cores | RAM in the package or module | Radio | Note |
-   |---|---|---|---|---|---|---|
-   | ESP32-P4 (P4NRW32X) | RISC-V rv32imafc | 360 MHz (400 on request) | 2 | 32 MiB PSRAM | none | 55 GPIO. Has the A extension that the emulator uses. |
-   | ESP32-C5 | RISC-V | 240 MHz | 1 | up to 16 MiB external | Wi-Fi 6, BLE | Extension set not verified. |
-   | ESP32-C6 | RISC-V rv32imac | 160 MHz | 1 | not verified | Wi-Fi 6, BLE | |
-   | ESP32-S3 | Xtensa LX7 | 240 MHz | 2 | 16 MiB PSRAM (WROOM-2-N32R16V) | Wi-Fi, BLE | Not RISC-V: the emulator has no such core. |
+* An ESP32 cannot do this in software: its interrupt latency is 2 µs at best (forum measurements). It can
+  communicate through a handshake (as a serial-bus or user-port device) or through latch chips, but it cannot be a
+  ROM. A board with an ESP32-P4 thus needs an FPGA and a static RAM between the port and the module.
+* The RP2350 has programmable I/O (PIO): state machines in the chip that sample and drive pins in step with PHI2,
+  without software. PIO with DMA, or PIO with one core in a loop, answers a read in the cycle.
+  `c64-pico-ram-interface` does this on the C64 expansion port with an RP2040 and buffer chips for ROML and ROMH.
+  No published project was found that serves the full port (PHI2-qualified I/O, writes, the VIC-II half cycle)
+  from an RP2350 alone: **that part of this design is not proven.**
 
-   Not verified from the datasheets (the PDF files could not be read): supply current, the C5 extensions, a
-   64 MiB PSRAM part.
+The selected design is the RP2350B alone. It has two RISC-V cores (Hazard3) with the multiply and atomic
+instructions that the emulator uses.
 
-## Proposed architecture
+| | This board | ESP32-P4 (Stamp-P4X) + FPGA + SRAM |
+|---|---|---|
+| Core | RISC-V, 150 MHz | RISC-V, 400 MHz |
+| Cores free for the program | 1 (the other serves the bus) | 2 |
+| Large memory | 8 MiB PSRAM fitted (16 MiB is the limit of one chip select) | 32 MiB |
+| Memory that the C64 sees | part of the 520 KiB in the chip, about 256 KiB | 512 KiB |
+| Main parts | 1 chip, flash, PSRAM, 4 buffers | module, FPGA, SRAM, flash, buffers |
+| Logic to write | PIO programs and a bus loop | FPGA logic and firmware |
+
+The emulator has a limits preset for this board: `CoprocessorLimits.Rp2350Board` (150 MHz, 16 MiB, 1 core).
+
+## The circuit
 
 ```
- expansion port (5 V)            3.3 V
- +-----------+    +---------+    +--------+    +------------------+    +-------------------+
- | A0-A15    |--->| 74LVC245|--->|        |<-->| SRAM 512 KiB     |    | ESP32-P4 module   |
- | PHI2 R/W  |--->| x3      |--->|  FPGA  |    | 10 ns, 8 bit     |    | 32 MiB PSRAM      |
- | IO1 IO2   |    +---------+    | MachXO2|    +------------------+    | USB-C (program,   |
- | ROML ROMH |    +---------+    | -4000  |<== QSPI + 4 signals ======>|  console, power)  |
- | BA RESET  |    | 74LVC245|<-->| TQFP   |                            +-------------------+
- | D0-D7     |<-->| (dir)   |    | 144    |<--- buttons (up to 8), 2 LEDs
- | GAME EXROM|<---| 2N7002  |<---|        |
- | IRQ NMI   |    | x6 open |    +--------+
- | RESET DMA |    | drain   |
- +-----------+    +---------+
+ expansion port (5 V)          3.3 V
+ +-----------+   +-----------+        +-------------+      +--------------------+
+ | A0-A15    |-->| U2 U3     |------->| GPIO 0-15   |      | W25Q128 flash 16M  |
+ | PHI2 R/W  |-->| U4        |------->| GPIO 24-31  | QSPI | APS6404L PSRAM 8M  |
+ | IO1 IO2   |   | 74LVC245A |        |             |<====>| (CS on GPIO 47)    |
+ | ROML ROMH |   +-----------+        |  RP2350B    |      +--------------------+
+ | BA RESET  |   +-----------+        |             |
+ | D0-D7     |<->| U5 (DIR,  |<------>| GPIO 16-23  |<---- 4 buttons (GPIO 40-43), BOOTSEL, RUN
+ | GAME EXROM|   |  /OE)     |        | GPIO 32-33  |----> lamp (GPIO 46), UART (GPIO 44-45), SWD
+ | IRQ NMI   |<--| 6 x 2N7002|<-------| GPIO 34-39  |<===> USB-C
+ | RESET DMA |   +-----------+        +-------------+
+ +-----------+
 ```
 
-* **FPGA** (candidate: Lattice MachXO2-4000HC, TQFP-144; from memory it has internal configuration flash, 3.3 V
-  I/O and 114 I/O pins - not verified against the datasheet, and its stock was not checked). It decodes
-  the bus, holds the register file of `$DE00-$DE3F`, and answers each read in the same cycle from its registers or
-  from the SRAM. In the PHI2-low half of each cycle the SRAM belongs to the module side.
-* **SRAM** (512 KiB, 10 ns, 3.3 V; candidate IS61WV5128, not verified): 64 units of 8 KiB. This is what the C64 can see through
-  ROML, ROMH and the I/O 2 window. The module fills and changes it through the FPGA.
-* **Module**: ESP32-P4 on a castellated module (for example Waveshare ESP32-P4-Core, 24 x 20 mm, 32 MiB PSRAM),
-  because the P4 needs several supply rails and a fine-pitch package; a module removes that work from the board.
-  USB-C gives programming, a console and optional external power.
-* **Level shift.** 74LVC245 at 3.3 V: their inputs accept 5 V, and a 3.3 V output is above the 2.0 V input-high
-  level of the C64 chips (this second point is an inference from the 6510 datasheet, not a measurement).
-* **Open-drain lines** (GAME, EXROM, IRQ, NMI, RESET, DMA): one 2N7002 each, thus the board never drives them high.
-* **Buttons**: pads for 8, fitted with 3 (labels from the cartridge file: for example Freeze, Reset, Menu). Each is
-  an FPGA input. The FPGA gives RESET and NMI wiring without firmware (as the `reset` and `nmi` actions of the
-  emulator) and passes all levels to the module.
-* **Power**: the port gives 450 mA at 5 V in total. A buck converter makes 3.3 V. The current of the module is not
-  verified; a jumper selects power from USB-C when the port cannot supply it.
-* **Mechanics** (from the open KiCad project OpenC64Cart): board 58.42 mm wide, 1.6 mm thick, 44 contacts (2 x 22)
-  at 2.54 mm pitch, pads 1.524 x 8 mm, hard gold fingers with a 30° bevel. The depth of this board will be larger
-  than a game cartridge (about 80 mm) and it will not fit a standard case.
+* **Buffers.** Four 74LVC245A at 3.3 V. Their inputs accept 5 V, and the RP2350 pins then never see 5 V. Three are
+  fixed inputs (address, control). The data buffer U5 has its direction and enable on GPIO 32 and 33; pull-up
+  resistors keep it off, and toward the RP2350, until the firmware runs. A 3.3 V output is above the 2.0 V
+  input-high level of the C64 chips (an inference from data sheets, not a measurement).
+* **Open-drain lines** (GAME, EXROM, IRQ, NMI, RESET, DMA): one 2N7002 each, with a 100 kΩ resistor from gate to
+  ground. The board never drives these lines high, and it releases all of them while the RP2350 has no program.
+* **GPIO order.** Address on GPIO 0-15 and data on GPIO 16-23 are in bit order, because a PIO program reads and
+  writes consecutive pins. GPIO 40-47 are not 5 V tolerant and have only 3.3 V signals.
+* **Supply.** The port gives 5 V at 450 mA maximum; the estimate for this board is 50 to 100 mA. The port and
+  USB-C each feed VSYS through one Schottky diode, thus the two 5 V sources are never connected to each other and
+  the board operates from the computer alone, from USB alone, or from both. An AP2112K makes 3.3 V. The regulator
+  in the RP2350 makes the 1.1 V core supply (3.3 µH inductor, which has a polarity mark).
+* **The RP2350 circuit** follows "Hardware design with RP2350" of Raspberry Pi: 12 MHz crystal ABM8-272-T3 with
+  15 pF and 1 kΩ, 27 Ω in the USB lines, 33 Ω and 4.7 µF for VREG_AVDD, 4.7 µF at the regulator input and output,
+  1 kΩ from QSPI_SS to the BOOTSEL button, 10 kΩ pull-up on each chip select.
+* **Buttons.** Four buttons for the cartridge (for example Freeze, Reset, Menu, and one spare); the cartridge file
+  names them. The emulator permits eight: more need a port expander.
 
-Expansion port pins (top row 1-22, bottom row A-Z): 1 GND, 2-3 +5V, 4 IRQ, 5 R/W, 6 DOT CLOCK, 7 I/O1, 8 GAME,
-9 EXROM, 10 I/O2, 11 ROML, 12 BA, 13 DMA, 14-21 D7-D0, 22 GND; A GND, B ROMH, C RESET, D NMI, E PHI2, F-Y A15-A0
-(no G, I, O, Q), Z GND.
+Expansion port pins (row 1-22, row A-Z): 1 GND, 2-3 +5V, 4 IRQ, 5 R/W, 6 DOT CLOCK, 7 I/O1, 8 GAME, 9 EXROM,
+10 I/O2, 11 ROML, 12 BA, 13 DMA, 14-21 D7-D0, 22 GND; A GND, B ROMH, C RESET, D NMI, E PHI2, F-Y A15-A0
+(no G, I, O, Q), Z GND. DOT CLOCK has no connection.
 
-Orientation (read from the board files of OpenC64Cart, KungFuFlash and c64-uni-cart, which agree): row 1-22 is on
-the top side, which is the component side; row A-Z is on the bottom side. Seen from the top with the contacts toward
-the viewer, contact 1 is at the left and 22 at the right; A is below 1 and Z below 22. The centres of contacts 1 and
-22 are 2.54 mm from the board edges. OpenC64Cart marks 35.56 mm from the contact edge as the depth that is inside the
-computer. OpenC64Cart has no licence file: use its dimensions, do not copy its footprint file.
+Orientation (read from the board files of OpenC64Cart, KungFuFlash, c64-uni-cart and Versa64Cart, which agree):
+row 1-22 is on the top side, which is the component side; row A-Z is on the bottom side. Seen from the top with
+the contacts toward the viewer, contact 1 is at the left and 22 at the right; A is below 1 and Z below 22.
+OpenC64Cart marks 35.56 mm from the contact edge as the depth that is inside the computer. Neither OpenC64Cart nor
+Versa64Cart has a licence file: their dimensions were used, their files were not copied.
+
+## The board
+
+* 58.42 x 74 mm, 1.6 mm, 4 copper layers (signal, ground, 3.3 V, signal). The width is that of OpenC64Cart and
+  KungFuFlash; Versa64Cart is 57.91 mm.
+* The contacts are 1.524 x 8 mm at 2.54 mm pitch and go to the board edge. Order hard gold on the contacts and a
+  bevel. The inner planes stop 9 mm from the contact edge.
+* All parts are on the top side, except the 14 decoupling capacitors (0402) below the RP2350. Assembly is thus on
+  two sides.
+* USB-C and the four buttons are at the far edge, outside the computer.
+* The board is longer than a game cartridge and does not fit a standard cartridge case.
+
+## Files
+
+| File | Content |
+|---|---|
+| `gen/design.py` | The netlist: each part, its value, footprint and the net of each pin. **The source.** |
+| `gen/gen_sch.py` | Writes `c64cart.kicad_sch`, `c64cart.kicad_sym` and the library tables |
+| `gen/gen_footprint.py` | Writes the card edge footprint `c64cart.pretty/C64_Expansion_Edge.kicad_mod` |
+| `gen/gen_pcb.py` | Writes `c64cart.kicad_pcb` (outline, positions, nets, zones; no tracks) and `c64cart.kicad_pro` (rules, net classes) |
+| `c64cart.kicad_dru` | One rule: the contacts can touch the board edge |
+
+The KiCad files are generated (KiCad 10.0.9). To change the circuit, change `gen/design.py` and run, with the
+Python of KiCad (`<KiCad>/bin/python`):
+
+```
+python gen/gen_footprint.py
+python gen/gen_sch.py
+python gen/gen_pcb.py
+kicad-cli sch erc c64cart.kicad_sch
+kicad-cli pcb drc c64cart.kicad_pcb --schematic-parity
+```
+
+`gen_pcb.py` writes a board without tracks: do not run it on a routed board.
+
+State of the checks: the electrical rule check gives 0 violations. The design rule check gives 0 differences between
+schematic and board, 0 clearance errors, and 218 connections without a track (the board is not routed); the other
+messages are silkscreen text on pads.
 
 ## Where the board differs from the emulator
 
 | Emulator | Board |
 |---|---|
-| A window shows any 8 KiB of the 64 MiB co-processor RAM, at once | The C64 sees the 512 KiB SRAM only. A window register selects one of 64 units at once; other data must be copied into the SRAM first (an estimate: some milliseconds for 8 KiB) |
-| Firmware runs from address 0, registers at `0xF0000000` | The P4 has its own memory map, a boot loader and ESP-IDF. Firmware must be built again against a small library that gives the same registers. Binary firmware from the emulator does not run |
-| 240 MHz, 64 MiB, 2 cores, one instruction for each clock period | 360 MHz, 32 MiB, 2 cores, pipeline timing. Cycle counts are not the same |
-| A register write is visible to the other side in the same cycle | The same for the FPGA registers. The firmware sees them after one transfer on the link (microseconds) |
+| A window shows any 8 KiB of the co-processor RAM, at once | The C64 sees memory in the chip only (about 256 KiB). Data in the PSRAM must be copied there first |
+| Firmware runs from address 0, registers at `0xF0000000` | The RP2350 has its own memory map, a boot ROM and the Pico SDK. Firmware must be built again against a library that gives the same registers. Binary firmware from the emulator does not run |
+| 240 MHz, 64 MiB, 2 cores by default | 150 MHz, 8 MiB fitted, 1 free core: use `CoprocessorLimits.Rp2350Board` |
+| A register write is visible to the other side in the same cycle | The same, if the bus loop keeps its timing |
 | The co-processor and the C64 are deterministic together | Two clocks. No determinism |
-| RV32IMA, no compressed instructions, no floating point | rv32imafc: a superset. Code for the emulator subset is valid |
+| RV32IMA | Hazard3: RV32IMAC and bit-manipulation extensions, a superset |
+| Up to 8 buttons | 4 buttons |
 
-To keep one program for both, the emulator should get a second memory model that matches the board (SRAM units as
-the only window source, the link delay), and a limits preset for the part.
+## Not verified
 
-## Decisions that are open
-
-1. **The processor.** P4 (recommended: two RISC-V cores with atomics, 32 MiB, no radio), C5 or C6 (one core,
-   Wi-Fi), or S3 (two Xtensa cores, Wi-Fi, but the emulator then needs an Xtensa core).
-2. **The FPGA.** MachXO2 is proposed for its internal flash and 3.3 V I/O. An iCE40 has an open tool chain but
-   needs an external flash and has less block RAM. The 5 V CPLD families are at end of life (XC9500XL) or too small.
-3. **Case.** A board that fits a standard cartridge case needs the module on the back or a smaller module.
+* The bus timing: that PIO and one core answer each read in time, for I/O 1, I/O 2, ROML, ROMH and, in Ultimax
+  mode, the VIC-II half cycle. This decides whether the design works.
+* The facts from the RP2350 data sheet come from its release of July 2025, not from the current release.
+* The direction of the polarity mark of the inductor, and the land pattern of the QFN-80 against the data sheet
+  drawing (the footprint is that of the KiCad library).
+* The package of the PSRAM in stock (SOIC-8 150 mil is assumed) and the stock of all parts.
+* The width of the port opening and the height that is free inside the computer.
+* The footprint of the card edge against a real cartridge.
 
 ## Work that remains before an order
 
-1. Schematic and layout in KiCad, with the electrical and design rule checks. KiCad is not installed on the
-   development computer.
-2. FPGA logic (Verilog) with a simulation against the bus timing of the 6510 and of the VIC-II (BA, bad lines).
-3. The firmware library for the register set, and the boot path (FPGA first, then the module, then RESET released).
-4. Manufacturing files: Gerber RS-274X, drill, BOM, and the centroid file for assembly; gold fingers and bevel are
-   options of the order (PCBWay lists the bevel under its advanced service).
+1. Route the board (KiCad has no automatic router), then a clean design rule check.
+2. Firmware: PIO programs and the bus loop, with a measurement on a real C64 and C128. A first test is possible on
+   a Pico 2 board with buffer chips on a breadboard adapter before a board is ordered.
+3. The firmware library for the register set of `docs/COPROCESSOR.md`.
+4. Manufacturing files: Gerber, drill, BOM and position file; hard gold and bevel are options of the order.
 5. A first batch is a prototype: expect at least one revision.
 
 ## Sources
 
 * Pins and current: https://www.c64-wiki.com/wiki/Expansion_Port
-* Board outline: https://github.com/SukkoPera/OpenC64Cart
-* Bus timing without logic on other processors: https://github.com/KimJorgensen/KungFuFlash ,
-  https://github.com/frntc/Sidekick64
-* ESP32 with logic, not built: https://github.com/Tom-Michiels/c64-esp32-cart
-* ESP32-P4: https://www.espressif.com/en/products/socs/esp32-p4
-* GPIO voltage limit: https://docs.espressif.com/projects/esp-faq/en/latest/hardware-related/hardware-design.html
+* Board outline and contacts: https://github.com/SukkoPera/OpenC64Cart , https://github.com/bwack/Versa64Cart ,
+  https://github.com/KimJorgensen/KungFuFlash
+* RP2350: https://datasheets.raspberrypi.com/rp2350/rp2350-datasheet.pdf ,
+  https://datasheets.raspberrypi.com/rp2350/hardware-design-with-rp2350.pdf
+* RP2040 on the C64 expansion port with PIO and DMA: https://codeberg.org/Commodore-Bench/c64-pico-ram-interface
+* ESP32-P4 module (the alternative): https://docs.m5stack.com/en/core/Stamp-P4X
 * PCBWay gold fingers: https://pcbway.com/pcb_prototype/PCB_Gold_fingers.html

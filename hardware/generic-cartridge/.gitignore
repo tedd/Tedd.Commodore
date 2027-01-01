@@ -1,0 +1,13 @@
+# KiCad files that are local to one computer
+*.kicad_prl
+*-backups/
+*.lck
+~*.lck
+fp-info-cache
+*.bak
+_autosave-*
+# Routing exchange files
+*.dsn
+*.ses
+# Manufacturing output is made again from the board file
+/out/

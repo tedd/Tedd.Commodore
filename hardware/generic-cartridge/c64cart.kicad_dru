@@ -1,0 +1,6 @@
+(version 1)
+
+# The contacts of the card edge go to the board edge.
+(rule "card edge contacts"
+	(condition "A.memberOfFootprint('J1')")
+	(constraint edge_clearance (min 0mm)))
