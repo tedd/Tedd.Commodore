@@ -35,7 +35,7 @@ instructions that the emulator uses.
 | Main parts | 1 chip, flash, PSRAM, 4 buffers | module, FPGA, SRAM, flash, buffers |
 | Logic to write | PIO programs and a bus loop | FPGA logic and firmware |
 
-The emulator has a limits preset for this board: `CoprocessorLimits.Rp2350Board` (150 MHz, 16 MiB, 1 core).
+The emulator has a limits preset for this board: `CoprocessorLimits.Rp2350Board` (150 MHz, 8 MiB, 1 core).
 
 ## The circuit
 
@@ -43,25 +43,31 @@ The emulator has a limits preset for this board: `CoprocessorLimits.Rp2350Board`
  expansion port (5 V)          3.3 V
  +-----------+   +-----------+        +-------------+      +--------------------+
  | A0-A15    |-->| U2 U3     |------->| GPIO 0-15   |      | W25Q128 flash 16M  |
- | PHI2 R/W  |-->| U4        |------->| GPIO 24-31  | QSPI | APS6404L PSRAM 8M  |
- | IO1 IO2   |   | 74LVC245A |        |             |<====>| (CS on GPIO 47)    |
+ | PHI2 R/W  |-->| U4        |------->| GPIO 24-29, | QSPI | APS6404L PSRAM 8M  |
+ | IO1 IO2   |   | 74LVC245A |        |      32-33  |<====>| (CS on GPIO 47)    |
  | ROML ROMH |   +-----------+        |  RP2350B    |      +--------------------+
  | BA RESET  |   +-----------+        |             |
  | D0-D7     |<->| U5 (DIR,  |<------>| GPIO 16-23  |<---- 4 buttons (GPIO 40-43), BOOTSEL, RUN
- | GAME EXROM|   |  /OE)     |        | GPIO 32-33  |----> lamp (GPIO 46), UART (GPIO 44-45), SWD
+ | GAME EXROM|   |  /OE)     |        | GPIO 30-31  |----> lamp (GPIO 46), UART (GPIO 44-45), SWD
  | IRQ NMI   |<--| 6 x 2N7002|<-------| GPIO 34-39  |<===> USB-C
  | RESET DMA |   +-----------+        +-------------+
  +-----------+
 ```
 
 * **Buffers.** Four 74LVC245A at 3.3 V. Their inputs accept 5 V, and the RP2350 pins then never see 5 V. Three are
-  fixed inputs (address, control). The data buffer U5 has its direction and enable on GPIO 32 and 33; pull-up
+  fixed inputs (address, control). The data buffer U5 has its direction and enable on GPIO 30 and 31; pull-up
   resistors keep it off, and toward the RP2350, until the firmware runs. A 3.3 V output is above the 2.0 V
   input-high level of the C64 chips (an inference from data sheets, not a measurement).
 * **Open-drain lines** (GAME, EXROM, IRQ, NMI, RESET, DMA): one 2N7002 each, with a 100 kΩ resistor from gate to
   ground. The board never drives these lines high, and it releases all of them while the RP2350 has no program.
 * **GPIO order.** Address on GPIO 0-15 and data on GPIO 16-23 are in bit order, because a PIO program reads and
-  writes consecutive pins. GPIO 40-47 are not 5 V tolerant and have only 3.3 V signals.
+  writes consecutive pins. One PIO block reaches 32 consecutive pins (GPIO 0-31 or 16-47; from the Pico SDK, not
+  checked in the data sheet). All signals that the bus timing needs are thus in GPIO 0-31: address, data, PHI2,
+  R/W, I/O 1, I/O 2, ROML, ROMH (24-29) and the control of the data buffer (30-31). BA and the RESET input are on
+  GPIO 32-33. GPIO 40-47 are not 5 V tolerant and have only 3.3 V signals.
+* **What the lines can do.** The board reads the address bus and never drives it. DMA can thus stop the 6510, but
+  the board cannot then read or write the memory of the computer. RESET and NMI are driven by the RP2350 only: a
+  button operates them through the firmware, and not at all while the RP2350 has no program.
 * **Supply.** The port gives 5 V at 450 mA maximum; the estimate for this board is 50 to 100 mA. The port and
   USB-C each feed VSYS through one Schottky diode, thus the two 5 V sources are never connected to each other and
   the board operates from the computer alone, from USB alone, or from both. An AP2112K makes 3.3 V. The regulator
@@ -90,7 +96,8 @@ Versa64Cart has a licence file: their dimensions were used, their files were not
   bevel. The inner planes stop 9 mm from the contact edge.
 * All parts are on the top side, except the 14 decoupling capacitors (0402) below the RP2350. Assembly is thus on
   two sides.
-* USB-C and the four buttons are at the far edge, outside the computer.
+* USB-C, the four buttons and the two headers are in the part of the board that is outside the computer.
+  `gen_pcb.py` stops if a through-hole part is in the 35.56 mm that are inside.
 * The board is longer than a game cartridge and does not fit a standard cartridge case.
 
 ## Files
@@ -114,11 +121,15 @@ kicad-cli sch erc c64cart.kicad_sch
 kicad-cli pcb drc c64cart.kicad_pcb --schematic-parity
 ```
 
-`gen_pcb.py` writes a board without tracks: do not run it on a routed board.
+`gen_pcb.py` writes a board without tracks. It stops if the board file has tracks, unless `--force` is given.
+
+The checks need the symbol and footprint libraries of KiCad in its global library tables. KiCad makes these
+tables at its first start; for `kicad-cli` alone, copy `sym-lib-table` and `fp-lib-table` from
+`<KiCad>/share/kicad/template` to the KiCad configuration directory.
 
 State of the checks: the electrical rule check gives 0 violations. The design rule check gives 0 differences between
 schematic and board, 0 clearance errors, and 218 connections without a track (the board is not routed); the other
-messages are silkscreen text on pads.
+messages are silkscreen text on pads. In the schematic, some reference texts are on top of net labels.
 
 ## Where the board differs from the emulator
 
@@ -126,7 +137,8 @@ messages are silkscreen text on pads.
 |---|---|
 | A window shows any 8 KiB of the co-processor RAM, at once | The C64 sees memory in the chip only (about 256 KiB). Data in the PSRAM must be copied there first |
 | Firmware runs from address 0, registers at `0xF0000000` | The RP2350 has its own memory map, a boot ROM and the Pico SDK. Firmware must be built again against a library that gives the same registers. Binary firmware from the emulator does not run |
-| 240 MHz, 64 MiB, 2 cores by default | 150 MHz, 8 MiB fitted, 1 free core: use `CoprocessorLimits.Rp2350Board` |
+| 240 MHz, 64 MiB, 2 cores by default | 150 MHz, 8 MiB, 1 free core: use `CoprocessorLimits.Rp2350Board` |
+| A `reset` or `nmi` button is wired to the line | All buttons go to the RP2350; the firmware operates the lines |
 | A register write is visible to the other side in the same cycle | The same, if the bus loop keeps its timing |
 | The co-processor and the C64 are deterministic together | Two clocks. No determinism |
 | RV32IMA | Hazard3: RV32IMAC and bit-manipulation extensions, a superset |

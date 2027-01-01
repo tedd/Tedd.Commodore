@@ -1,7 +1,8 @@
 """Writes c64cart.kicad_pcb from design.py: outline, footprints at their positions, nets, zones. No tracks.
 
 Run with the Python of KiCad (it has the pcbnew module):  <KiCad>/bin/python gen/gen_pcb.py
-An existing board file keeps its tracks when --keep-tracks is given and the footprints did not move.
+The script stops if the board file has tracks, because it writes a new board without them. Give --force to
+write the board nevertheless.
 """
 import json
 import os
@@ -21,6 +22,7 @@ NS = uuid.UUID('6f0c64ca-0000-4000-8000-00000000c64c')
 OX, OY = 100.0, 50.0            # position of the board on the page
 W, H = D.BOARD_W, D.BOARD_H
 CX, CY = 29.21, 31.0            # centre of the RP2350
+INSIDE = 35.56                  # depth from the contact edge that is inside the computer
 
 # ref: (x, y, rotation, side)
 PLACE = {
@@ -42,7 +44,7 @@ PLACE = {
     'C23': (45.5, 13.5, 90, 'F'), 'C24': (53.5, 13.5, 90, 'F'), 'C25': (4.0, 60.0, 90, 'F'),
     'SW3': (3.5, 3.5, 0, 'F'), 'SW4': (13.0, 3.5, 0, 'F'), 'SW5': (39.0, 3.5, 0, 'F'), 'SW6': (48.5, 3.5, 0, 'F'),
     'D3': (36.8, 13.4, 0, 'F'), 'R19': (36.8, 15.4, 0, 'F'),
-    'J3': (2.6, 24.0, 0, 'F'), 'J4': (2.6, 34.0, 0, 'F'),
+    'J3': (2.6, 16.5, 0, 'F'), 'J4': (2.6, 26.0, 0, 'F'),
 }
 for i in range(6):
     PLACE['Q%d' % (i + 1)] = (9.0 + i * 4.8, 62.6, 0, 'F')
@@ -133,6 +135,11 @@ def write_project():
 
 def main():
     path = os.path.join(OUT, D.PROJECT + '.kicad_pcb')
+    if os.path.exists(path) and '--force' not in sys.argv:
+        tracks = len(pcbnew.LoadBoard(path).GetTracks())
+        if tracks:
+            raise SystemExit('%s has %d tracks and vias. This script writes a board without tracks; '
+                             'give --force to replace it.' % (os.path.basename(path), tracks))
     write_project()
     board = pcbnew.CreateEmptyBoard()
     board.SetCopperLayerCount(4)
@@ -199,6 +206,12 @@ def main():
         if side == 'B':
             fp.Flip(fp.GetPosition(), pcbnew.FLIP_DIRECTION_LEFT_RIGHT)
         fp.SetOrientationDegrees(rot)
+        if p['ref'] != 'J1':
+            for pad in fp.Pads():
+                inside = pcbnew.ToMM(pad.GetPosition().y) - OY > H - INSIDE
+                if inside and pad.GetAttribute() == pcbnew.PAD_ATTRIB_PTH:
+                    raise SystemExit('%s: a through-hole part is in the %g mm of the board that are inside the '
+                                     'computer' % (p['ref'], INSIDE))
         numbers = set()
         slib, sname = p['sym'].split(':')
         names = {}

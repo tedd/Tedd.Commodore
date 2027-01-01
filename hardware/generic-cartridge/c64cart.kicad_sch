@@ -11684,7 +11684,7 @@
 		)
 		(uuid "b8ea8b0a-07b1-519c-b4c1-1ec77c8d0033")
 	)
-	(label "BA"
+	(label "D_DIR"
 		(at 256.54 143.51 0)
 		(effects
 			(font
@@ -11705,7 +11705,7 @@
 		)
 		(uuid "266bd6ea-b89f-5ab2-a59e-2a8bdb31bd53")
 	)
-	(label "RESET_IN"
+	(label "D_OE"
 		(at 256.54 146.05 0)
 		(effects
 			(font
@@ -11726,7 +11726,7 @@
 		)
 		(uuid "3c15f0f8-3df3-5e74-a006-2567c03598fc")
 	)
-	(label "D_DIR"
+	(label "BA"
 		(at 256.54 148.59 0)
 		(effects
 			(font
@@ -11747,7 +11747,7 @@
 		)
 		(uuid "2ccae945-5813-5276-820a-a1d0f0786ee4")
 	)
-	(label "D_OE"
+	(label "RESET_IN"
 		(at 256.54 151.13 0)
 		(effects
 			(font

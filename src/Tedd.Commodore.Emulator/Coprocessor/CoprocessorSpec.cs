@@ -24,10 +24,10 @@ public sealed class CoprocessorLimits
     public static CoprocessorLimits Default { get; } = new();
 
     /// <summary>
-    /// The limits of the board in <c>hardware/generic-cartridge</c> (RP2350B): 150 MHz, 16 MiB, 1 core.
+    /// The limits of the board in <c>hardware/generic-cartridge</c> (RP2350B with its 8 MiB PSRAM): 150 MHz, 8 MiB, 1 core.
     /// The chip has two cores, but one of them serves the bus of the computer.
     /// </summary>
-    public static CoprocessorLimits Rp2350Board { get; } = new(150_000_000, 16L << 20, 1);
+    public static CoprocessorLimits Rp2350Board { get; } = new(150_000_000, 8L << 20, 1);
 
     public long MaxFrequencyHz { get; }
     public long MaxRamBytes { get; }
