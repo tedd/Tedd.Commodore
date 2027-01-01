@@ -496,6 +496,9 @@ public static class MachineState
             while (_toFill.Count > 0)
                 Fill(_toFill.Dequeue());
 
+            // A device in the expansion port that the load created has no connection to the memory map yet.
+            _machine.ReconnectExpansion();
+
             // Native code that was compiled for the memory content before the load is not valid any more.
             foreach (object? o in _live)
                 if (o is Cpu6502 cpu)

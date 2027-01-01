@@ -123,6 +123,20 @@ public abstract class ExpansionDevice
     public virtual void WriteIo(ushort address, byte value) { }
 
     /// <summary>
+    /// True for a device with its own clock, such as a processor: the machine then calls <see cref="Clock"/> once in
+    /// each system cycle. The value must not change after construction.
+    /// </summary>
+    public virtual bool IsClocked => false;
+
+    /// <summary>
+    /// One system cycle of the computer has passed (only called when <see cref="IsClocked"/> is true). It is called
+    /// at the end of the cycle, after the CPU access; a change of <see cref="Irq"/> or <see cref="Nmi"/> made here
+    /// reaches the CPU in the next cycle. <paramref name="systemClockHz"/> is the system clock of the computer
+    /// (985,248 Hz PAL, 1,022,727 Hz NTSC), for a device that counts its own time against it.
+    /// </summary>
+    public virtual void Clock(int systemClockHz) { }
+
+    /// <summary>
     /// The machine's reset line: called when the machine resets, before its memory map is rebuilt.
     /// <paramref name="hard"/> is true for a power cycle, false for the reset button.
     /// </summary>

@@ -107,6 +107,7 @@ claude mcp add c128dev -- c64dev mcp --machine c128</code></pre>
         <tr><td><code>type_text</code>, <code>key</code>, <code>joystick</code></td><td>Keyboard and joystick input.</td></tr>
         <tr><td><code>state</code></td><td>Save and load a snapshot of the complete machine (save state), in memory or as a file.</td></tr>
         <tr><td><code>file_create</code></td><td>Write a program file (<code>.prg</code>), a disk image (<code>.d64</code>), a tape container (<code>.t64</code>) or a cartridge (<code>.crt</code>) from source, memory or bytes.</td></tr>
+        <tr><td><code>coprocessor</code></td><td>A cartridge with its own processor: a RISC-V microcontroller (RV32IMA, 240 MHz, 64 MiB, 2 cores by default) locked to the C64 clock. Assemble its firmware, read its cores and memory, step it. <code>file_create</code> writes the cartridge file.</td></tr>
         <tr><td><code>clock_set</code>, <code>pause</code>, <code>resume</code>, <code>wait_for_stop</code></td><td>PAL/NTSC, custom CPU frequency, control of a live machine.</td></tr>
     </table>
 

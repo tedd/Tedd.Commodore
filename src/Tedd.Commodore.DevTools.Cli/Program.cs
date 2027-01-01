@@ -37,6 +37,8 @@ internal static class Program
           --no-boot            Do not run to the BASIC READY prompt first
           --no-roms            C64 with empty ROMs (no ROM images necessary): for machine code that uses no ROM
                                routine and for build scripts (assemble, file_create). Implies --no-boot, --no-drive
+          --coprocessor-limits <MHz>,<MiB>,<cores>
+                               Largest cartridge co-processor that is accepted (default 240,64,2)
           --out <directory>    call/script: save returned images here as PNG
 
         ROM images: the C64 needs basic, kernal and chargen (8192 + 8192 + 4096 bytes); original Commodore ROMs,
@@ -48,7 +50,7 @@ internal static class Program
         public string Machine = "c64";
         public string? Roms;
         public bool Ntsc, NoDrive, Columns80, NoBoot, NoRun, NoRoms;
-        public string? Load, Out;
+        public string? Load, Out, CoprocessorLimits;
         public int Port = 6464;
         public readonly List<string> Positional = new();
     }
@@ -147,6 +149,7 @@ internal static class Program
                 case "--no-run": o.NoRun = true; break;
                 case "--load": o.Load = Next(args); break;
                 case "--out": o.Out = Next(args); break;
+                case "--coprocessor-limits": o.CoprocessorLimits = Next(args); break;
                 case "--port":
                     if (!int.TryParse(Next(args), out o.Port) || o.Port is < 1 or > 65535) throw new ArgumentException("--port needs a number 1-65535.");
                     break;
@@ -190,6 +193,16 @@ internal static class Program
         }
         if (options.Ntsc) session.VideoStandard = VideoStandard.Ntsc;
 
+        if (options.CoprocessorLimits is { } limits)
+        {
+            string[] parts = limits.Split(',');
+            if (parts.Length != 3 ||
+                !double.TryParse(parts[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double mhz) ||
+                !double.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double mib) ||
+                !int.TryParse(parts[2], out int cores))
+                throw new ArgumentException("--coprocessor-limits takes <MHz>,<MiB>,<cores>, for example 240,64,2.");
+            session.CoprocessorLimits = new Tedd.Commodore.Emulator.Coprocessor.CoprocessorLimits((long)Math.Round(mhz * 1e6), (long)Math.Ceiling(mib * 16) * 65536, cores);
+        }
         var host = new DevToolsHost(session);
         if (!options.NoBoot)
         {

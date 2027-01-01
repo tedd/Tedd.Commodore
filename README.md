@@ -20,6 +20,7 @@ Live demo and downloads: https://tedd.no/Tedd.Commodore/ (GitHub Pages, also rea
 | Memory | PLA with every LORAM/HIRAM/CHAREN/EXROM/GAME configuration incl. Ultimax, 6510 port, color RAM, open-bus reads. |
 | Peripherals | Keyboard matrix (both scan directions), two joysticks, RESTORE, 8K/16K/Ultimax cartridges (raw and .CRT type 0), T64/PRG injection. |
 | Expansion port | Devices written in .NET (`ExpansionDevice`, C64 and C128): registers in I/O 1/I/O 2, ROML/ROMH windows onto .NET byte arrays with bank switching, EXROM/GAME changed at run time, IRQ and NMI lines, the reset line. See the Embedding README. |
+| Co-processor cartridge | A cartridge with a RISC-V microcontroller (RV32IMA; default 240 MHz, 64 MiB, 2 cores; configurable limits), locked to the system clock and part of machine snapshots. Registers in I/O 1, RAM windows in I/O 2 and ROML/ROMH, IRQ/NMI. See [docs/COPROCESSOR.md](docs/COPROCESSOR.md) and `samples/Coprocessor`. |
 | 1541 | Real drive: 6502 at 1 MHz, DOS ROM, two 6522 VIAs, IEC bus with the hardware ATN acknowledge, GCR bit stream at 300 RPM with the four density zones, writes go back into the D64. |
 
 Commodore 128 (`src/Tedd.Commodore.Emulator/C128`):

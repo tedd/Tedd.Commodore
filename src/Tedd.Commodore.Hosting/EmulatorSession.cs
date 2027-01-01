@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using Tedd.Commodore.Emulator.C128;
 using Tedd.Commodore.Emulator.C64;
+using Tedd.Commodore.Emulator.Coprocessor;
 using Tedd.Commodore.Emulator.Drive;
 using Tedd.Commodore.Emulator.Machines;
 using Tedd.Commodore.Emulator.Media;
@@ -410,9 +411,24 @@ public sealed class EmulatorSession
     /// <summary>Plugs in a cartridge (raw or CRT) and resets (a C128 then starts in C64 mode, as the real one does).</summary>
     public void AttachCartridge(byte[] data, string name)
     {
-        var cart = Cartridge.IsCrt(data) ? Cartridge.FromCrt(data, name) : Cartridge.FromRaw(data, name);
+        ExpansionDevice cart;
+        try
+        {
+            cart = CoprocessorCrt.IsCoprocessorCrt(data) ? CoprocessorCrt.Load(data, name, CoprocessorLimits)
+                : Cartridge.IsCrt(data) ? Cartridge.FromCrt(data, name) : Cartridge.FromRaw(data, name);
+        }
+        catch (ArgumentException e)
+        {
+            throw new NotSupportedException(e.Message, e);
+        }
         AttachExpansion(cart, reset: true);
     }
+
+    /// <summary>
+    /// The largest co-processor that a cartridge file may ask for (see <see cref="CoprocessorCartridge"/>). Default:
+    /// 240 MHz, 64 MiB, 2 cores.
+    /// </summary>
+    public CoprocessorLimits CoprocessorLimits { get; set; } = CoprocessorLimits.Default;
 
     public void AttachCartridgeFile(string path) => AttachCartridge(File.ReadAllBytes(path), Path.GetFileNameWithoutExtension(path));
 

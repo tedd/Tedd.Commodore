@@ -89,6 +89,12 @@ public sealed class C64Memory : IPagedBus, IVicMemory
         Reset(hard: true);
     }
 
+    internal void ReconnectExpansion()
+    {
+        _expansion?.Disconnect(_expansionChanged);
+        _expansion?.Connect(_expansionChanged);
+    }
+
     /// <summary>
     /// The device in the expansion port (a <see cref="Cartridge"/> or any other <see cref="ExpansionDevice"/>),
     /// null = nothing. The map follows the device's lines and ROM windows from then on.

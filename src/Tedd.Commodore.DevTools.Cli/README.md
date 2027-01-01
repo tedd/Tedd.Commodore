@@ -46,7 +46,7 @@ c64dev script <file> [options]       call tools from a file: one per line, "<too
 c64dev tools                         list the tools with their arguments
 c64dev fetch-openroms [directory]    download the OpenROMs C64 ROM images
 
---machine c64|c128   --roms <dir>   --ntsc   --no-drive   --80   --load <file>   --no-run   --no-boot   --no-roms   --out <dir>
+--machine c64|c128   --roms <dir>   --ntsc   --no-drive   --80   --load <file>   --no-run   --no-boot   --no-roms   --coprocessor-limits <MHz>,<MiB>,<cores>   --out <dir>
 ```
 
 ## Example

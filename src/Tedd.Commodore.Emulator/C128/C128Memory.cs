@@ -126,6 +126,12 @@ public sealed class C128Memory : IPagedBus, IVicMemory
     /// <summary>The Z80's view of this memory (BIOS at $0000, port I/O).</summary>
     public Z80Bus Z80View { get; }
 
+    internal void ReconnectExpansion()
+    {
+        _expansion?.Disconnect(_expansionChanged);
+        _expansion?.Connect(_expansionChanged);
+    }
+
     /// <summary>
     /// The device in the expansion port (a <see cref="Cartridge"/> or any other <see cref="ExpansionDevice"/>),
     /// null = nothing. The map follows the device's lines and ROM windows from then on.

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using Tedd.Commodore.Assembler;
+using Tedd.Commodore.Emulator.Coprocessor;
 using Tedd.Commodore.Emulator.Drive;
 using Tedd.Commodore.Emulator.Media;
 
@@ -34,6 +35,15 @@ public sealed partial class DevToolsHost
                     .String("disk_id", "d64: two character disk ID of a new disk. Default '64'.")
                     .StringArray("files", "d64/t64: more program files (.prg paths) to add; the name on the disk is the file name without extension.")
                     .Enum("kind", "crt: default from the size (8k up to 8192 bytes, else 16k).", new[] { "8k", "16k", "ultimax" })
+                    .String("rv_source", "crt: makes a co-processor cartridge (see the coprocessor tool); RISC-V assembly source of its firmware. The C64 content (source, input, ...) is then optional: it is the ROM the C64 sees.")
+                    .String("rv_source_path", "crt: RISC-V assembly source file of the co-processor firmware.")
+                    .String("rv_input", "crt: co-processor firmware file, a flat binary or an ELF executable (rv32ima).")
+                    .Address("rv_address", "crt: load address of the firmware in co-processor RAM (flat binary, source). Default 0.")
+                    .Address("rv_entry", "crt: start address of core 0. Default: the label _start, the ELF entry or the load address.")
+                    .Number("rv_mhz", "crt: clock of the co-processor in MHz. Default 240.")
+                    .Number("rv_ram_mb", "crt: RAM of the co-processor in MiB. Default 64.")
+                    .Int("rv_cores", "crt: number of cores. Default 2.")
+                    .Bool("rv_autostart", "crt: the processor starts at reset. Default true.")
                     .Bool("load", "Attach the new file to the machine. Default false."),
             FileCreate);
     }
@@ -217,6 +227,36 @@ public sealed partial class DevToolsHost
                     sb.Append($"  \"{fileName}\" ${program.LoadAddress:X4}-${program.EndAddress - 1:X4}\n");
                 sb.Append($"T64 with {programs.Count} program(s)");
                 break;
+
+            case "crt" when args.Has("rv_source") || args.Has("rv_source_path") || args.Has("rv_input"):
+            {
+                if (more.Length > 0) throw new ToolException("'files' is for d64 and t64.");
+                var firmware = FirmwareFor(args, "rv_", sb);
+                var spec = SpecFor(args, "rv_", firmware);
+                string kind = args.Str("kind") ?? (content is null ? "none" : content.Data.Length <= 8192 ? "8k" : "16k");
+                if (content is not null)
+                {
+                    if (kind == "ultimax") throw new ToolException("A co-processor cartridge with an Ultimax ROM is not possible with file_create; the firmware can select Ultimax mode with the line register.");
+                    int limit = kind == "16k" ? 16384 : 8192;
+                    if (content.Data.Length > limit) throw new ToolException($"The C64 content has {Num(content.Data.Length)} bytes; a {kind} ROM holds {Num(limit)}.");
+                    if (content.LoadAddress != 0x8000) throw new ToolException($"The C64 content begins at ${content.LoadAddress:X4}; the ROM is read from $8000. Use '* = $8000' (or address).");
+                    spec.C64Rom = new byte[limit];
+                    spec.C64Rom.AsSpan().Fill(0xFF);
+                    content.Data.CopyTo(spec.C64Rom, 0);
+                    spec.Exrom = false;
+                    spec.Game = kind != "16k";
+                }
+                try
+                {
+                    output = CoprocessorCrt.Build(name, spec, Session.CoprocessorLimits);
+                }
+                catch (ArgumentException e)
+                {
+                    throw new ToolException(e.Message);
+                }
+                sb.Append($"CRT \"{name.ToUpperInvariant()}\", co-processor cartridge (hardware type {CoprocessorCartridge.CrtHardwareType}, for this emulator only): {DescribeSpec(spec)}");
+                break;
+            }
 
             case "crt":
             {

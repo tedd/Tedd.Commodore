@@ -154,8 +154,10 @@ public abstract class ExpansionDevice
     virtual byte? PeekIo(ushort address);                    // the same without side effects (debuggers); default open bus
     virtual void WriteIo(ushort address, byte value);
     virtual void Reset(bool hard);                           // the reset line (hard = power cycle)
+    virtual bool IsClocked;  virtual void Clock(int systemClockHz);   // a device with its own clock: called at the end of each system cycle
 }
 public sealed class Cartridge : ExpansionDevice;             // fixed ROML/ROMH and lines from a raw or .CRT image
+public sealed class CoprocessorCartridge : ExpansionDevice;  // a RISC-V microcontroller on a cartridge: docs/COPROCESSOR.md
 
 CommodoreMachine: ExpansionDevice? Expansion; void AttachExpansion(ExpansionDevice? device); void AttachCartridge(Cartridge?);
 C64Memory, C128Memory: ExpansionDevice? Expansion { get; set; }

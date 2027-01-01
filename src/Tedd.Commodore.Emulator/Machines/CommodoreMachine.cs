@@ -90,6 +90,7 @@ public abstract class CommodoreMachine
     private int _currentTodHz = PalTodHz;
     private int _todAccumulator;
     private int _driveAccumulator;
+    private ExpansionDevice? _clockedExpansion;
     private readonly Queue<byte> _typeAhead = new();
     private Action? _injectWhenReady;
 
@@ -274,8 +275,13 @@ public abstract class CommodoreMachine
             }
         }
 
+        _clockedExpansion?.Clock(clockInt);
+
         Cycles++;
     }
+
+    /// <summary>Tells the shared clock code which device is in the expansion port (only a clocked device costs time).</summary>
+    protected void ExpansionAttached(ExpansionDevice? device) => _clockedExpansion = device is { IsClocked: true } ? device : null;
 
     /// <summary>Runs until the VIC completes the current frame. Returns the number of cycles executed.</summary>
     public int RunFrame()
@@ -374,6 +380,12 @@ public abstract class CommodoreMachine
     /// docs/ARCHITECTURE.md, "Expansion port".
     /// </summary>
     public abstract void AttachExpansion(ExpansionDevice? device);
+
+    /// <summary>
+    /// For code that restores the fields of the machine from outside (a machine state): connects the device that
+    /// is now in the expansion port to the memory map again. Nothing else changes.
+    /// </summary>
+    public abstract void ReconnectExpansion();
 
     /// <summary>Plugs a cartridge into the expansion port (null removes it). A reset is needed to start it.</summary>
     public void AttachCartridge(Cartridge? cartridge) => AttachExpansion(cartridge);

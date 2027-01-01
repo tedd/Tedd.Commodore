@@ -102,7 +102,8 @@ curl -X POST http://localhost:6464/tools/screen_text -d '{}'        with "c64dev
 
 Options of `c64dev`: `--machine c64|c128`, `--roms <dir>`, `--ntsc`, `--no-drive`, `--80` (C128: 80-column screen),
 `--load <file>` (`--no-run`), `--no-boot` (do not run to the READY prompt), `--out <dir>` (save returned images),
-`--no-roms` (a C64 with empty ROMs; implies `--no-boot` and `--no-drive`).
+`--no-roms` (a C64 with empty ROMs; implies `--no-boot` and `--no-drive`), `--coprocessor-limits <MHz>,<MiB>,<cores>`
+(the largest cartridge co-processor that is accepted; default `240,64,2`).
 
 `--no-roms` needs no ROM images. Use it for machine code that calls no ROM routine and does not read the character
 ROM, and in build scripts and build pipelines that only assemble and write media (`assemble`, `file_create`). The
@@ -146,6 +147,7 @@ a write to `$D000-$DFFF` reaches the I/O chips when I/O is banked in. `ram` is t
 | `step` | `into`, `over`, `out`, `cycle`, `line`, `frame`. Returns each instruction with cycles and memory changes. |
 | `pause`, `resume`, `wait_for_stop` | Freeze and continue a live machine. |
 | `file_create` | Write a PRG, a D64 disk image, a T64 tape container or a CRT cartridge image from assembly source, a memory range, hex bytes or a file; optional BASIC `SYS` line; optionally attach it. |
+| `coprocessor` | The cartridge co-processor, a RISC-V microcontroller (RV32IMA, default 240 MHz, 64 MiB, 2 cores) that runs locked to the C64 clock: `attach` with firmware from RISC-V assembly, a binary or an ELF file; `status`; `mem_read`, `mem_write`, `assemble`, `disassemble` on its RAM; `set`, `step`, `start`, `stop`, `console`, `map`, `limits`. See [COPROCESSOR.md](COPROCESSOR.md). |
 | `state` | Machine snapshots (save states): `save` the complete machine under a name and/or to a file, `load` it again, `list`, `drop`. |
 | `call` | Call a subroutine as JSR does, run to its RTS, report exact cycles and returned registers. |
 | `measure` | Count cycles between two addresses as the program reaches them; many passes give minimum, maximum, average. |
@@ -284,7 +286,8 @@ A headless machine makes no sound; use a front-end to hear it.
   machine of the same model with the same ROMs. A snapshot file belongs to the emulator version that wrote it; a
   later version can refuse it. Breakpoints, symbols, trace and profile are not part of a snapshot.
   Save once after the program has loaded and load before each experiment: each run then starts from the same cycle.
-* `file_create` writes normal cartridges only (CRT hardware type 0: 8K, 16K, Ultimax). The T64 format is a tape
+* `file_create` writes normal cartridges (CRT hardware type 0: 8K, 16K, Ultimax) and, with the `rv_` arguments,
+  co-processor cartridges (a private hardware type that only this emulator reads). The T64 format is a tape
   container, not the tape signal: the emulator has no datasette and no `.tap` support.
 * `path` arguments name files on the computer where the tool server runs.
 * The trace ring holds 65536 instructions by default; set `capacity` when you need more.

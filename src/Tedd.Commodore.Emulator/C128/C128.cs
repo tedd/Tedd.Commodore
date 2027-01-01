@@ -264,7 +264,14 @@ public sealed class C128 : CommodoreMachine
     public override ExpansionDevice? Expansion => Memory.Expansion;
 
     /// <inheritdoc />
-    public override void AttachExpansion(ExpansionDevice? device) => Memory.Expansion = device;
+    public override void AttachExpansion(ExpansionDevice? device)
+    {
+        Memory.Expansion = device;
+        ExpansionAttached(device);
+    }
+
+    /// <inheritdoc />
+    public override void ReconnectExpansion() => Memory.ReconnectExpansion();
 
     /// <inheritdoc />
     public override Action<ushort, byte>? IoWriteObserver
