@@ -12,8 +12,8 @@ GAME, IRQ, NMI and RESET lines, and buttons.
 
 1. **The microcontroller cannot drive the bus itself.** A 6510 read needs valid data about 200 to 300 ns after the
    address and the select line are valid. The measured interrupt latency of an ESP32 is 2 µs at best and more with
-   the radio on, which is longer than one full bus cycle. No Espressif peripheral answers an address-dependent read
-   (PARLIO and LCD_CAM stream data; they have no slave mode). Each ESP32 cartridge project that was found puts
+   the radio on (forum measurements), which is longer than one full bus cycle. The PARLIO documentation shows no
+   mode that answers an address-dependent read; LCD_CAM was not verified. Each ESP32 cartridge project that was found puts
    programmable logic between the bus and the module, and none was shown to work without it. The designs that do
    work without logic use other processors (Kung Fu Flash: STM32F4 with a timer capture on PHI2; RP2040: PIO).
    **Thus the board has an FPGA and a static RAM between the port and the module.**
@@ -46,10 +46,11 @@ GAME, IRQ, NMI and RESET lines, and buttons.
  +-----------+    +---------+
 ```
 
-* **FPGA** (Lattice MachXO2-4000HC, TQFP-144: internal configuration flash, 3.3 V, 114 I/O, free tools). It decodes
+* **FPGA** (candidate: Lattice MachXO2-4000HC, TQFP-144; from memory it has internal configuration flash, 3.3 V
+  I/O and 114 I/O pins - not verified against the datasheet, and its stock was not checked). It decodes
   the bus, holds the register file of `$DE00-$DE3F`, and answers each read in the same cycle from its registers or
   from the SRAM. In the PHI2-low half of each cycle the SRAM belongs to the module side.
-* **SRAM** (512 KiB, 10 ns, 3.3 V, for example IS61WV5128): 64 units of 8 KiB. This is what the C64 can see through
+* **SRAM** (512 KiB, 10 ns, 3.3 V; candidate IS61WV5128, not verified): 64 units of 8 KiB. This is what the C64 can see through
   ROML, ROMH and the I/O 2 window. The module fills and changes it through the FPGA.
 * **Module**: ESP32-P4 on a castellated module (for example Waveshare ESP32-P4-Core, 24 x 20 mm, 32 MiB PSRAM),
   because the P4 needs several supply rails and a fine-pitch package; a module removes that work from the board.
@@ -74,7 +75,7 @@ Expansion port pins (top row 1-22, bottom row A-Z): 1 GND, 2-3 +5V, 4 IRQ, 5 R/W
 
 | Emulator | Board |
 |---|---|
-| A window shows any 8 KiB of the 64 MiB co-processor RAM, at once | The C64 sees the 512 KiB SRAM only. A window register selects one of 64 units at once; other data must be copied into the SRAM first (about 2 ms for 8 KiB) |
+| A window shows any 8 KiB of the 64 MiB co-processor RAM, at once | The C64 sees the 512 KiB SRAM only. A window register selects one of 64 units at once; other data must be copied into the SRAM first (an estimate: some milliseconds for 8 KiB) |
 | Firmware runs from address 0, registers at `0xF0000000` | The P4 has its own memory map, a boot loader and ESP-IDF. Firmware must be built again against a small library that gives the same registers. Binary firmware from the emulator does not run |
 | 240 MHz, 64 MiB, 2 cores, one instruction for each clock period | 360 MHz, 32 MiB, 2 cores, pipeline timing. Cycle counts are not the same |
 | A register write is visible to the other side in the same cycle | The same for the FPGA registers. The firmware sees them after one transfer on the link (microseconds) |

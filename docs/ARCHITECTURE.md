@@ -220,7 +220,7 @@ C64Memory, C128Memory: ExpansionDevice? Expansion { get; set; }
   after the instruction that executes and before the CPU reads the NMI vector; the hardware finds that moment from
   the bus signals, here the 6510 core calls `NmiTaken` in the first cycle of the NMI sequence (VICE changes the
   configuration 3 cycles after the NMI instead). If another source holds the NMI line low at the press, there is no
-  edge and the freeze waits, as on the hardware.
+  edge and the freeze waits until that source releases the line.
 * **Cartridge files.** `CrtFile.CreateDevice` makes the device for a .CRT file: `Cartridge` for hardware type 0,
   `BankedCartridge` for these types (register rules of the VICE documentation of the format; the lines at power-on
   follow from the type, not from the header):

@@ -7,7 +7,10 @@ namespace Tedd.Commodore.Emulator.Cpu;
 /// <summary>Something that must know when the CPU starts an NMI sequence (a freezer cartridge).</summary>
 public interface INmiWatcher
 {
-    /// <summary>The CPU is in the first cycle of an NMI sequence.</summary>
+    /// <summary>
+    /// The CPU is in the first cycle of an NMI sequence, or an NMI takes over a BRK or IRQ sequence just before
+    /// the vector fetch. In both cases the CPU reads the NMI vector after this call.
+    /// </summary>
     void NmiTaken();
 }
 
@@ -501,6 +504,8 @@ public sealed partial class Cpu6502
         // NMI hijacks BRK/IRQ if it became pending before the vector fetch.
         if (_servicingNmi || _nmiLatched)
         {
+            // The sequence started as BRK or IRQ: the watcher did not get its call at the start.
+            if (!_servicingNmi) NmiWatcher?.NmiTaken();
             _nmiLatched = false;
             _nmiDet1 = _nmiDet2 = false;
             _nmiTake = false;

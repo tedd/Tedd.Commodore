@@ -457,7 +457,7 @@ public sealed partial class DevToolsHost
         "  $DF00-$DFFF  256 bytes of co-processor RAM (read/write) when the window is enabled\n" +
         "Processor side (RAM from 0; registers are 32 bit, little endian):\n" +
         "  0xF0000000-0F  16 bytes from the C64 (read only)      0xF0000010-1F  16 bytes to the C64\n" +
-        "  0xF0000020  signals, read: bit 0 signal from the C64 (= external interrupt, mip bit 11), bit 1 signal to the C64 not yet acknowledged\n" +
+        "  0xF0000020  signals, read: bit 0 signal from the C64 (= external interrupt, mip bit 11; a button that went down sets it too), bit 1 signal to the C64 not yet acknowledged\n" +
         "              write: bit 0 = 1 acknowledges the signal from the C64, bit 1 = 1 signals the C64 (IRQ/NMI when the C64 enabled it)\n" +
         "  0xF0000024  lines: bit 0 EXROM, bit 1 GAME        0xF0000028  ROML window    0xF000002C  ROMH window (as $DE28-$DE2B)\n" +
         "  0xF0000030  I/O 2 window: bits 8-31 address, bit 0 enable\n" +
@@ -465,6 +465,8 @@ public sealed partial class DevToolsHost
         "  0xF0000050  software interrupts (mip bit 3): write 1 bits to set for those cores, read the pending mask    0xF0000054  write 1 bits to clear\n" +
         "  0xF0000058  console: write a character (for the developer; the coprocessor tool shows the text)\n" +
         "  0xF0000060  clock in Hz    0xF0000064  RAM bytes    0xF0000068  cores    0xF000006C  system clock of the C64 in Hz\n" +
+        "  0xF0000070  buttons, read: bits 0-7 down now, bits 8-15 went down and not acknowledged (= external interrupt too), bits 16-23 number of buttons; write 1 bits in 0-7 to acknowledge\n" +
+        "  0xF0000074  write bit 0 = 1: pull the RESET line of the computer (this also resets the cartridge)\n" +
         "  0xF0000080 + 4*n  core n: read the state (0 stopped, 1 running, 2 waiting, 3 fault); write an address to start a stopped core there (a0 = n, sp = 0)\n" +
         "Start: core 0 at the entry address, sp = top of RAM, a0 = 0. One instruction for each clock period and core.\n" +
         "An exception without a trap vector (mtvec never written) stops the core with a fault; EBREAK is thus a simple 'halt'.\n";

@@ -275,6 +275,50 @@ public class CartridgeButtonTests
         Assert.That(host.Machine.Ram[0x0402] | host.Machine.Ram[0x0403] << 8, Is.Not.EqualTo(before));
     }
 
+    // The program is in a BRK sequence most of the time: the press comes at each offset of it, also where the NMI
+    // takes over the BRK sequence just before the vector fetch.
+    [Test]
+    public void Freeze_works_at_each_cycle_of_a_program_with_BRK()
+    {
+        for (int offset = 0; offset < 48; offset++)
+        {
+            using var host = Host();
+            host.Session.AttachCartridge(ActionReplayCrt(), "test");
+            host.Machine.WriteMemory(0xDE00, 0x06);
+            host.Machine.Ram[0x0FF0] = 0;
+            Ok(host, "assemble", System.Text.Json.JsonSerializer.Serialize(new { source = "* = $C000\nloop: brk\n nop\n inc $0402\n jmp loop\n", set_pc = true }));
+            Run(host, RunMode.Clock, 200 + offset);
+            host.Session.PressCartridgeButton("freeze");
+            Run(host, RunMode.Clock, 300);
+            var cart = (BankedCartridge)host.Machine.Expansion!;
+            Assert.That((host.Machine.Ram[0x0FF0], cart.Nmi, cart.FreezePending), Is.EqualTo(((byte)0xA5, false, false)), $"offset {offset}");
+        }
+    }
+
+    [Test]
+    public void Machine_state_keeps_a_held_button_and_the_coprocessor_buttons()
+    {
+        using var a = Host();
+        Ok(a, "coprocessor", "{\"action\":\"attach\",\"mhz\":8,\"ram_mb\":1,\"cores\":1,\"buttons\":\"Freeze:nmi, Menu\",\"source\":" + Json(ButtonFirmware) + "}");
+        Run(a, RunMode.Clock, 200);
+        a.Machine.PressExpansionButton("freeze", 500);
+        a.Machine.SetExpansionButton("menu", true);
+        Run(a, RunMode.Clock, 100);
+        byte[] state = MachineState.Save(a.Machine);
+
+        using var b = Host();
+        MachineState.Load(b.Machine, state);
+        var cp = (CoprocessorCartridge)b.Machine.Expansion!;
+        Assert.That(cp.Buttons.Select(x => x.Id), Is.EqualTo(new[] { "freeze", "menu" }));
+        Assert.That((cp.ButtonLevels, cp.Nmi, cp.Memory.Read32(0x1000)), Is.EqualTo(((byte)3, true, 1u)), "both are down; the firmware counted one event for the two presses");
+        Run(b, RunMode.Clock, 500);
+        Assert.That((cp.ButtonLevels, cp.Nmi), Is.EqualTo(((byte)2, false)), "the held button is released at its time");
+        b.Machine.SetExpansionButton("menu", false);
+        b.Machine.SetExpansionButton("menu", true);
+        Run(b, RunMode.Clock, 200);
+        Assert.That(cp.Memory.Read32(0x1000), Is.EqualTo(2u));
+    }
+
     [Test]
     public void Reset_button_resets_the_machine()
     {

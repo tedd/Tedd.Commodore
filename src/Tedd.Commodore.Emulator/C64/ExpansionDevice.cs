@@ -184,7 +184,8 @@ public abstract class ExpansionDevice : INmiWatcher
     public virtual bool WatchesNmi => false;
 
     /// <summary>
-    /// The CPU is in the first cycle of an NMI sequence (the pushes and the vector fetch follow).
+    /// The CPU is in the first cycle of an NMI sequence (the pushes and the vector fetch follow), or an NMI takes
+    /// over a BRK or IRQ sequence just before the vector fetch.
     /// A freezer cartridge changes the memory configuration here, thus the CPU reads the NMI vector from the
     /// cartridge. The hardware finds this moment from the bus signals.
     /// </summary>
