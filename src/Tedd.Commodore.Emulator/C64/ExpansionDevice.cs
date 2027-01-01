@@ -6,7 +6,8 @@ namespace Tedd.Commodore.Emulator.C64;
 /// Something plugged into the expansion port of the C64 (the C128 has the same port). What the computer sees of
 /// it: the EXROM and GAME lines, which the PLA uses to map the two 8K ROM windows ROML ($8000) and ROMH ($A000, or
 /// $E000 in Ultimax mode); the I/O 1 ($DE00-$DEFF) and I/O 2 ($DF00-$DFFF) pages; and the IRQ and NMI lines.
-/// <see cref="Cartridge"/> is the plain ROM cartridge. Derive from this class for anything else, such as a device
+/// <see cref="Cartridge"/> is the plain ROM cartridge, <see cref="BankedCartridge"/> the cartridge with bank
+/// switching. Derive from this class for anything else, such as a device
 /// written in .NET that 6502 programs talk to through registers in I/O 1 / I/O 2. See docs/ARCHITECTURE.md,
 /// "Expansion port".
 /// <para>
@@ -121,6 +122,19 @@ public abstract class ExpansionDevice
 
     /// <summary>A CPU write to I/O 1 or I/O 2 (<paramref name="address"/> is $DE00-$DFFF).</summary>
     public virtual void WriteIo(ushort address, byte value) { }
+
+    /// <summary>
+    /// True for a device that must see each CPU read of the ROML window (<see cref="RomLRead"/>), as some bank
+    /// switching cartridges do. The computer then reads ROML through a slower path. The value must not change
+    /// after construction.
+    /// </summary>
+    public virtual bool WatchesRomL => false;
+
+    /// <summary>
+    /// A CPU read of the ROML window (only called when <see cref="WatchesRomL"/> is true). The byte that the CPU
+    /// gets is already taken; a change of the windows or lines made here shows from the next access.
+    /// </summary>
+    public virtual void RomLRead(ushort address) { }
 
     /// <summary>
     /// True for a device with its own clock, such as a processor: the machine then calls <see cref="Clock"/> once in

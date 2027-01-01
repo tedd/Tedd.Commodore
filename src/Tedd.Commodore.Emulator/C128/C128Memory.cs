@@ -35,7 +35,7 @@ namespace Tedd.Commodore.Emulator.C128;
 /// </summary>
 public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
 {
-    private enum Kind : byte { Ram, Rom, Io, Port, Mmu, Open }
+    private enum Kind : byte { Ram, Rom, Io, Port, Mmu, Open, RomL }
 
     /// <summary>128K RAM: bank 0 at 0..$FFFF, bank 1 at $10000..$1FFFF.</summary>
     public readonly byte[] Ram = new byte[0x20000];
@@ -416,6 +416,9 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
     private void SetWindow(int firstPage, byte[]? rom, int romOffset)
     {
         if (rom is null) SetSpecial(firstPage, 0x20, Kind.Open, true);
+        // A device that watches ROML gets each read of it: no direct pages.
+        else if (firstPage == 0x80 && ReferenceEquals(rom, _romL) && _expansion is { WatchesRomL: true })
+            SetSpecial(firstPage, 0x20, Kind.RomL, true);
         else SetRom(firstPage, 0x20, rom, romOffset);
     }
 
@@ -563,6 +566,16 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
             case Kind.Mmu:
                 if ((address & 0xFF) < 5) return Mmu.ReadWindow(address & 0xFF);
                 return _map.RomFF is { } rom ? rom[_map.RomFFBias + address] : Ram[_map.RamFFBias + address];
+            case Kind.RomL:
+            {
+                byte v = _romL![_romLOffset + (address & 0x1FFF)];
+                if (!peek)
+                {
+                    Lagging?.BeforeForeignAccess();
+                    _expansion!.RomLRead(address);
+                }
+                return v;
+            }
             default:
                 if (!peek) Lagging?.BeforeOpenBusRead();
                 return LastBusValue;

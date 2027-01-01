@@ -35,9 +35,9 @@ follows, then read the guide.
   The tools report CPU bus cycles and the cycles stolen by the VIC-II (bad lines, sprite DMA) separately.
 - Sound and video: `io_trace` (cycle-stamped SID / VIC-II / CIA register writes), `sprite_get`, `sprite_set`,
   `charset_get`, `charset_set`, `chip_set`.
-- Input: `type_text`, `key`, `joystick`, `machine_load` (.prg, .d64, .crt).
+- Input: `type_text`, `key`, `joystick`, `machine_load` (.prg, .d64, .crt: normal cartridges and the common bank switching types such as Ocean, Magic Desk, EasyFlash).
 - Save states: `state` (save, load, list, drop; in memory or as a file).
-- Make media: `file_create` writes `.prg`, `.d64`, `.t64` and `.crt` (8K / 16K cartridge) from source, memory or bytes.
+- Make media: `file_create` writes `.prg`, `.d64`, `.t64` and `.crt` (8K / 16K cartridge, or banks with `hardware`: magicdesk, ocean, c64gs) from source, memory or bytes.
 - Cartridge co-processor: `coprocessor` (a RISC-V RV32IMA microcontroller on a cartridge, default 240 MHz, 64 MiB,
   2 cores, locked to the C64 clock; assembler, memory, registers, single step). `file_create` with `rv_source_path`
   writes the cartridge. Register maps: https://github.com/tedd/Tedd.Commodore/blob/master/docs/COPROCESSOR.md

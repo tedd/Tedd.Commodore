@@ -415,9 +415,9 @@ public sealed class EmulatorSession
         try
         {
             cart = CoprocessorCrt.IsCoprocessorCrt(data) ? CoprocessorCrt.Load(data, name, CoprocessorLimits)
-                : Cartridge.IsCrt(data) ? Cartridge.FromCrt(data, name) : Cartridge.FromRaw(data, name);
+                : Cartridge.IsCrt(data) ? CrtFile.CreateDevice(data, name) : Cartridge.FromRaw(data, name);
         }
-        catch (ArgumentException e)
+        catch (Exception e) when (e is ArgumentException or InvalidDataException)
         {
             throw new NotSupportedException(e.Message, e);
         }

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using Tedd.Commodore.Assembler;
+using Tedd.Commodore.Emulator.C64;
 using Tedd.Commodore.Emulator.Coprocessor;
 using Tedd.Commodore.Emulator.Drive;
 using Tedd.Commodore.Emulator.Media;
@@ -16,7 +17,7 @@ public sealed partial class DevToolsHost
         Add("file_create",
             "Creates a program or media file on the host, for release or for a test as a user would run it: a PRG program file, a D64 disk image (1541), a T64 tape container or a CRT cartridge image. " +
             "The content comes from one of: assembly source ('source' or 'source_path'), a memory range of the machine ('start' and 'end'), bytes ('hex') or an existing file ('input': a .prg keeps its load address, any other file is raw). " +
-            "prg: the two byte load address and the data. d64: a formatted disk with the program as the first file; with append=true the file is added to the disk image that exists at 'path'; 'files' adds more files. t64: a tape container with the program. crt: a normal cartridge - 8K at $8000, 16K at $8000-$BFFF, or Ultimax at $E000 (kind=ultimax); the content has no load address and must start at $8000 (the autostart signature 'CBM80' at $8004 and the vectors at $8000/$8002 are your work). " +
+            "prg: the two byte load address and the data. d64: a formatted disk with the program as the first file; with append=true the file is added to the disk image that exists at 'path'; 'files' adds more files. t64: a tape container with the program. crt: a normal cartridge - 8K at $8000, 16K at $8000-$BFFF, or Ultimax at $E000 (kind=ultimax); the content has no load address and must start at $8000 (the autostart signature 'CBM80' at $8004 and the vectors at $8000/$8002 are your work); with 'hardware' a cartridge with bank switching. " +
             "With basic_start=true a program gets a BASIC line '10 SYS <address>' at $0801 so that RUN starts it (the code must begin at $080E or higher). With load=true the new file is attached to the machine as machine_load does (not started).",
             Schema().Enum("format", "The file format.", new[] { "prg", "d64", "t64", "crt" }, required: true)
                     .String("path", "The file to write, on the computer the tool server runs on.", required: true)
@@ -35,6 +36,7 @@ public sealed partial class DevToolsHost
                     .String("disk_id", "d64: two character disk ID of a new disk. Default '64'.")
                     .StringArray("files", "d64/t64: more program files (.prg paths) to add; the name on the disk is the file name without extension.")
                     .Enum("kind", "crt: default from the size (8k up to 8192 bytes, else 16k).", new[] { "8k", "16k", "ultimax" })
+                    .Enum("hardware", "crt: a cartridge with bank switching in 8K banks at $8000. The content is bank 0 (content above 8192 bytes continues in the next banks); each .prg file of 'files' (load address $8000, at most 8192 bytes) is one more bank. magicdesk: write the bank number to $DE00, bit 7 switches the ROM off. ocean: write the bank number to $DE00 (the same bank also shows at $A000). c64gs: a write to $DE00+n selects bank n.", new[] { "normal", "magicdesk", "ocean", "c64gs" })
                     .String("rv_source", "crt: makes a co-processor cartridge (see the coprocessor tool); RISC-V assembly source of its firmware. The C64 content (source, input, ...) is then optional: it is the ROM the C64 sees.")
                     .String("rv_source_path", "crt: RISC-V assembly source file of the co-processor firmware.")
                     .String("rv_input", "crt: co-processor firmware file, a flat binary or an ELF executable (rv32ima).")
@@ -258,10 +260,46 @@ public sealed partial class DevToolsHost
                 break;
             }
 
+            case "crt" when (args.Str("hardware") ?? "normal") != "normal":
+            {
+                if (content is null) throw new ToolException("Give the content: source/source_path, start+end, hex or input.");
+                if (args.Has("kind")) throw new ToolException("'kind' is for a normal cartridge.");
+                string hardware = args.Str("hardware")!;
+                var (type, maxBanks, game) = hardware switch
+                {
+                    "magicdesk" => (CartridgeHardware.MagicDesk, 128, true),
+                    "ocean" => (CartridgeHardware.Ocean, 64, false),
+                    "c64gs" => (CartridgeHardware.C64GameSystem, 64, true),
+                    _ => throw new ToolException($"Unknown hardware '{hardware}'. Use normal, magicdesk, ocean or c64gs."),
+                };
+                var chips = new List<CrtChip>();
+                foreach (var (fileName, program) in programs)
+                {
+                    if (program.LoadAddress != 0x8000)
+                        throw new ToolException($"\"{fileName}\" begins at ${program.LoadAddress:X4}; each bank is read from $8000. Use '* = $8000' (or address).");
+                    if (chips.Count > 0 && program.Data.Length > 8192)
+                        throw new ToolException($"\"{fileName}\" has {Num(program.Data.Length)} bytes; a bank holds 8192.");
+                    for (int at = 0; at < program.Data.Length; at += 8192)
+                    {
+                        var bank = new byte[8192];
+                        bank.AsSpan().Fill(0xFF);
+                        program.Data.AsSpan(at, Math.Min(8192, program.Data.Length - at)).CopyTo(bank);
+                        chips.Add(new CrtChip(0x8000, bank, chips.Count));
+                    }
+                }
+                if (chips.Count > maxBanks) throw new ToolException($"{chips.Count} banks; a {hardware} cartridge has at most {maxBanks}.");
+                if (type == CartridgeHardware.Ocean && chips.Count > 32) game = true;       // the 512 KiB cartridge
+                output = MediaBuilder.BuildCrt(name, chips, exrom: false, game: game, hardwareType: (int)type);
+                sb.Append($"CRT \"{name.ToUpperInvariant()}\", {hardware} (hardware type {(int)type}), {chips.Count} bank(s) of 8192 bytes");
+                if (!chips[0].Data.AsSpan(4, 5).SequenceEqual(new byte[] { 0xC3, 0xC2, 0xCD, 0x38, 0x30 }))
+                    sb.Append(". Note: no 'CBM80' signature at $8004 of bank 0 ($C3 $C2 $CD $38 $30): the KERNAL does not start this cartridge at reset");
+                break;
+            }
+
             case "crt":
             {
                 if (content is null) throw new ToolException("Give the content: source/source_path, start+end, hex or input.");
-                if (more.Length > 0) throw new ToolException("'files' is for d64 and t64.");
+                if (more.Length > 0) throw new ToolException("'files' is for d64 and t64, and for a crt with 'hardware'.");
                 string kind = args.Str("kind") ?? (content.Data.Length <= 8192 ? "8k" : "16k");
                 bool ultimax = kind == "ultimax";
                 int limit = kind == "16k" ? 16384 : 8192;

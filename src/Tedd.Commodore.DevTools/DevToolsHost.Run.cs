@@ -24,7 +24,7 @@ public sealed partial class DevToolsHost
             MachineReset);
 
         Add("machine_load",
-            "Loads a file into the machine: .prg/.p00/.t64 programs are injected into RAM as LOAD would do it, .d64 disks are inserted into drive 8, .crt/.bin cartridges are plugged in (resets). With run=true a program is started with RUN (BASIC start address) or SYS (machine code); on a stopped machine call 'run' afterwards to let that happen.",
+            "Loads a file into the machine: .prg/.p00/.t64 programs are injected into RAM as LOAD would do it, .d64 disks are inserted into drive 8, .crt/.bin cartridges are plugged in (resets; .crt: normal cartridges and the bank switching types Ocean, Magic Desk, EasyFlash, C64 Game System, Epyx FastLoad and others, an unsupported hardware type gives an error with the list). With run=true a program is started with RUN (BASIC start address) or SYS (machine code); on a stopped machine call 'run' afterwards to let that happen.",
             Schema().String("path", "File on the computer the tool server runs on.")
                     .String("base64", "The file content as base64, instead of path.")
                     .String("name", "File name (with extension) when base64 is used. Default program.prg.")

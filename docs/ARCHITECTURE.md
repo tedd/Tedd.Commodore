@@ -184,8 +184,11 @@ public abstract class ExpansionDevice
     virtual void WriteIo(ushort address, byte value);
     virtual void Reset(bool hard);                           // the reset line (hard = power cycle)
     virtual bool IsClocked;  virtual void Clock(int systemClockHz);   // a device with its own clock: called at the end of each system cycle
+    virtual bool WatchesRomL;  virtual void RomLRead(ushort address); // a device that must see each CPU read of ROML
 }
 public sealed class Cartridge : ExpansionDevice;             // fixed ROML/ROMH and lines from a raw or .CRT image
+public sealed class BankedCartridge : ExpansionDevice;      // .CRT hardware types with bank switching
+public sealed class CrtFile;                                // Parse(bytes); CreateDevice(bytes, name): the device for any supported type
 public sealed class CoprocessorCartridge : ExpansionDevice;  // a RISC-V microcontroller on a cartridge: docs/COPROCESSOR.md
 
 CommodoreMachine: ExpansionDevice? Expansion; void AttachExpansion(ExpansionDevice? device); void AttachCartridge(Cartridge?);
@@ -200,7 +203,36 @@ C64Memory, C128Memory: ExpansionDevice? Expansion { get; set; }
 * **ROM windows** are read straight from the device's array: no copy and no call per access, and a device changes
   what the CPU reads by writing into its own array. Where the PLA selects a window that has no array, the CPU reads
   open bus. CPU writes to ROML/ROMH addresses go to the RAM underneath, as before. The VIC sees ROMH only in Ultimax
-  mode ($3000-$3FFF of every bank, from the upper 4K of the window).
+  mode ($3000-$3FFF of every bank, from the upper 4K of the window). A device with `WatchesRomL` gets `RomLRead` for
+  each CPU read of ROML (the byte comes from the same array); the CPU then reads that window through the slow path.
+* **Cartridge files.** `CrtFile.CreateDevice` makes the device for a .CRT file: `Cartridge` for hardware type 0,
+  `BankedCartridge` for these types (register rules of the VICE documentation of the format; the lines at power-on
+  follow from the type, not from the header):
+
+  | Type | Name | Banks | Control |
+  |---|---|---|---|
+  | 4 | Simons' BASIC | 8K + 8K | write $DE00: 1 = second ROM at $A000, 0 = off; a read of $DE00 = off |
+  | 5 | Ocean | up to 64 x 8K | write $DE00: bank (bits 0-5); the same bank at $8000 and $A000 (512K: $8000 only) |
+  | 7 | Fun Play / Power Play | 16 x 8K | write $DE00: bank in bits 3-5 and bit 0; $86 = ROM off |
+  | 8 | Super Games | 4 x 16K | write $DF00: bits 0-1 bank, bit 2 off, bit 3 lock until reset |
+  | 10 | Epyx FastLoad | 8K | a read of ROML or I/O 1 holds the ROM on for 512 cycles; I/O 2 shows $9F00-$9FFF |
+  | 12 | Rex Utility | 8K | read $DF00-$DFBF = off, read $DFC0-$DFFF = on |
+  | 13 | Final Cartridge I | 16K | an access to I/O 1 = off, to I/O 2 = on; both show $9E00-$9FFF |
+  | 15 | C64 Game System / System 3 | 64 x 8K | write $DE00+n: bank n; a read of I/O 1: bank 0 |
+  | 16 | Warp Speed | 16K | write I/O 2 = off, write I/O 1 = on; I/O 1 and 2 show $9E00-$9FFF |
+  | 17 | Dinamic | 16 x 8K | read $DE00+n: bank n |
+  | 18 | Zaxxon / Super Zaxxon | 4K + 2 x 8K | a read of $8000-$8FFF or $9000-$9FFF selects the $A000 bank 0 or 1 |
+  | 19 | Magic Desk / Domark / HES Australia | up to 128 x 8K | write $DE00: bank, bit 7 = off |
+  | 21 | Comal-80 | 4 x 16K | write $DE00: bits 0-1 bank, bit 6 = off (subtype 1: bit 6 GAME, bit 5 EXROM) |
+  | 32 | EasyFlash | 64 x (8K + 8K) | $DE00 bank, $DE02 lines (bit 2 M, bit 1 X, bit 0 G); 256 bytes of RAM at $DF00; starts in Ultimax mode |
+  | 57 | RGCD | 8 x 8K | write $DE00: bits 0-2 bank, bit 3 = off until reset |
+  | 60 | GMod2 | 64 x 8K | write $DE00: bits 0-5 bank, bit 6 = off |
+  | 85 | Magic Desk 16K | up to 128 x 16K | as Magic Desk |
+
+  Not emulated: writes to flash memory (EasyFlash, GMod2), the EEPROM of GMod2, the third ROM socket of Comal-80 and
+  every cartridge with a freeze button (Action Replay, Final Cartridge III and similar). Other hardware types give a
+  `NotSupportedException` that lists the supported types. A bank change is a change of the memory map, thus the
+  6510 core drops the code it compiled from the ROM window.
 * **I/O 1 / I/O 2** ($DE00-$DEFF / $DF00-$DFFF) reach the device only while the I/O area is mapped, with the full
   address. `null` from `ReadIo` reads as the last value on the bus, as with an empty port. `Peek` (debuggers, memory
   viewers) calls `PeekIo`, never `ReadIo`. On the C128 the Z80's IN/OUT to $DExx/$DFxx reach the device too.
@@ -627,7 +659,8 @@ audio.Clock(); vdc.Clock(); TOD ticks; 1541 at 1 MHz
 The Z80 gets two T-states per system cycle (VICE: each memory or I/O transaction operates at 1 MHz, T-states are
 halved), does not run while BA is asserted, and the bus changes hands at instruction boundaries when MCR bit 0 is
 written. Reset starts the Z80 (MCR = 0): the boot BIOS at Z80 $0000 (the $D000 quarter of the KERNAL ROM) checks the
-cartridge lines and the C= key, programs the MMU, copies its switch code to $FFD0 and turns the 8502 on. In 2 MHz
+cartridge lines and the C= key, programs the MMU, copies its switch code to $FFD0 and turns the 8502 on. When the
+BIOS selects C64 mode (a C64 cartridge, the C= key), the 8502 starts at the reset vector of the C64 KERNAL. In 2 MHz
 mode the 8502 gets two cycles per VIC cycle (no I/O clock stretching is modelled); the Z80 is unaffected.
 
 ### MMU 8722 — `Mmu8722`

@@ -286,8 +286,13 @@ A headless machine makes no sound; use a front-end to hear it.
   machine of the same model with the same ROMs. A snapshot file belongs to the emulator version that wrote it; a
   later version can refuse it. Breakpoints, symbols, trace and profile are not part of a snapshot.
   Save once after the program has loaded and load before each experiment: each run then starts from the same cycle.
-* `file_create` writes normal cartridges (CRT hardware type 0: 8K, 16K, Ultimax) and, with the `rv_` arguments,
-  co-processor cartridges (a private hardware type that only this emulator reads). The T64 format is a tape
+* `file_create` writes normal cartridges (CRT hardware type 0: 8K, 16K, Ultimax), with `hardware` cartridges with
+  bank switching in 8K banks (`magicdesk`, `ocean`, `c64gs`; the content is bank 0, each `.prg` of `files` one more
+  bank) and, with the `rv_` arguments, co-processor cartridges (a private hardware type that only this emulator
+  reads).
+* `machine_load` reads standard `.crt` files of these hardware types: normal (0), Simons' BASIC (4), Ocean (5), Fun Play / Power Play (7), Super Games (8), Epyx FastLoad (10), Rex Utility (12), Final Cartridge I (13), C64 Game System / System 3 (15), Warp Speed (16), Dinamic (17), Zaxxon (18), Magic Desk / Domark / HES Australia (19), Comal-80 (21), EasyFlash (32), RGCD (57), GMod2 (60) and Magic Desk 16K (85).
+  Flash memory is read-only, GMod2 has no EEPROM, and cartridges with a freeze button (Action Replay, Final
+  Cartridge III) are refused with a message that lists the supported types. The T64 format is a tape
   container, not the tape signal: the emulator has no datasette and no `.tap` support.
 * `path` arguments name files on the computer where the tool server runs.
 * The trace ring holds 65536 instructions by default; set `capacity` when you need more.

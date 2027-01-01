@@ -280,7 +280,11 @@ public sealed class C64Memory : IPagedBus, IVicMemory, IVicSpans
         switch (_map8000)
         {
             case Map.Ram: SetReadRange(0x80, 0x20, Ram, 0x8000); break;
-            case Map.RomL: SetReadRange(0x80, 0x20, _romL, _romLOffset); break;
+            case Map.RomL:
+                // A device that watches ROML gets each read: no direct pages.
+                if (_expansion is { WatchesRomL: true }) SetReadRange(0x80, 0x20, null, 0);
+                else SetReadRange(0x80, 0x20, _romL, _romLOffset);
+                break;
             default: SetReadRange(0x80, 0x20, null, 0); break;
         }
         SetWriteRange(0x80, 0x20, Ram, 0x8000);
@@ -422,6 +426,17 @@ public sealed class C64Memory : IPagedBus, IVicMemory, IVicSpans
         }
         if ((address & 0xF000) == 0xD000 && _mapD000 == Map.Io)
             return ReadIo(address, peek);
+        if ((address & 0xE000) == 0x8000 && _map8000 == Map.RomL && _romL is { } romL)
+        {
+            // ROML of a device that watches its reads (see RebuildPageTables).
+            byte v = romL[_romLOffset + (address & 0x1FFF)];
+            if (!peek)
+            {
+                Lagging?.BeforeForeignAccess();
+                _expansion!.RomLRead(address);
+            }
+            return v;
+        }
         if (!peek) Lagging?.BeforeOpenBusRead();
         return LastBusValue;
     }

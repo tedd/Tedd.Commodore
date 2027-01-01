@@ -211,6 +211,9 @@ public sealed class C128 : CommodoreMachine
         _z80Budget = 0;
         _z80ScaledBudget = 0.0;
         Cpu.InvalidateCode();       // the Z80 writes to the RAM without telling the 8502
+        // The Z80 start-up code finds a C64 cartridge (or the Commodore key) and selects C64 mode and the 8502 in
+        // one write. The 8502 has not run since the reset: it starts at the reset vector of the C64 KERNAL.
+        if (Mmu.C64Mode) Cpu.PC = (ushort)(Memory.Peek(0xFFFC) | (Memory.Peek(0xFFFD) << 8));
     }
 
     /// <summary>The instructions of the Z80 that start in this system cycle.</summary>

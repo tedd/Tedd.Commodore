@@ -6,8 +6,8 @@ namespace Tedd.Commodore.Emulator.C64;
 
 /// <summary>
 /// A ROM cartridge in the expansion port: ROML (8K at $8000), optional ROMH (8K at $A000, or $E000 in Ultimax mode)
-/// and fixed EXROM/GAME lines. Supports raw 4K/8K/16K images and the .CRT container (type 0, "normal cartridge"
-/// only). Nothing about it changes after construction, so one instance can be plugged into several machines.
+/// and fixed EXROM/GAME lines. Supports raw 4K/8K/16K images and the .CRT container of hardware type 0
+/// ("normal cartridge"); <see cref="CrtFile"/> loads the other hardware types. Nothing about it changes after construction, so one instance can be plugged into several machines.
 /// </summary>
 public sealed class Cartridge : ExpansionDevice
 {
@@ -56,14 +56,17 @@ public sealed class Cartridge : ExpansionDevice
         }
     }
 
-    /// <summary>Parses a .CRT container (VICE format, type 0 only).</summary>
+    /// <summary>
+    /// Parses a .CRT container of hardware type 0. For a file of any supported hardware type use
+    /// <see cref="CrtFile.CreateDevice(byte[], string)"/>.
+    /// </summary>
     public static Cartridge FromCrt(byte[] data, string fallbackName = "cartridge")
     {
         if (!IsCrt(data)) throw new InvalidDataException("Not a CRT file");
         int headerLength = ReadBE32(data, 0x10);
         int type = (data[0x16] << 8) | data[0x17];
         if (type != 0)
-            throw new NotSupportedException($"CRT hardware type {type} is not supported (only type 0, normal cartridges)");
+            throw new NotSupportedException($"CRT hardware type {type} is not a normal cartridge (type 0); CrtFile.CreateDevice loads the other types");
         bool exrom = data[0x18] != 0;
         bool game = data[0x19] != 0;
         var name = Encoding.ASCII.GetString(data, 0x20, 32).TrimEnd('\0', ' ');
@@ -76,6 +79,7 @@ public sealed class Cartridge : ExpansionDevice
             if (Encoding.ASCII.GetString(data, pos, 4) != "CHIP")
                 break;
             int packetLength = ReadBE32(data, pos + 4);
+            if (packetLength < 0x10) throw new InvalidDataException($"CHIP packet at offset {pos} has the length {packetLength}");
             int loadAddress = (data[pos + 0xC] << 8) | data[pos + 0xD];
             int size = (data[pos + 0xE] << 8) | data[pos + 0xF];
             var chip = new byte[size];
