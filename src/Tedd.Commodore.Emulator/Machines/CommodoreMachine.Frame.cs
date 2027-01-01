@@ -263,8 +263,14 @@ public abstract partial class CommodoreMachine
     /// <summary>Before the CPU reads an address at which nothing drives the bus: the last value stays on it.</summary>
     internal void BeforeOpenBusRead()
     {
-        CatchUpVic(AccessCycle);
-        if (Vic.TryGetBusValue(out byte value)) BusValue = value;
+        long cycle = AccessCycle;
+        int found = Vic.PredictBusValue((int)Math.Max(cycle - _vicAt, 0), out byte value);
+        if (found < 0)
+        {
+            CatchUpVic(cycle);
+            found = Vic.PredictBusValue(0, out value);
+        }
+        if (found > 0) BusValue = value;
     }
 
     /// <summary>Before the CPU writes to a page that the VIC can read while the CPU runs.</summary>

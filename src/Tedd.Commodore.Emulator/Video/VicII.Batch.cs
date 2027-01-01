@@ -160,35 +160,59 @@ public sealed partial class VicII
     }
 
     /// <summary>
-    /// The value that the VIC left on the data bus in the current cycle when it did an access, for a cycle in which
-    /// the CPU reads (BA is high, so there is no sprite data and no video matrix access).
+    /// The value that the VIC leaves on the data bus <paramref name="cycles"/> cycles from now when it does an access
+    /// in that cycle, in which the CPU reads. So BA is high (there is no sprite data and no video matrix access), and
+    /// BA did not change in the cycles between: no line that starts there is a bad line.
     /// </summary>
-    internal bool TryGetBusValue(out byte value)
+    /// <returns>1: done; 0: the VIC does no access in that cycle; -1: first run the cycles between, then ask again.</returns>
+    internal int PredictBusValue(int cycles, out byte value)
     {
-        int cycle = _cycle;
-        bool ntsc = _standard == VideoStandard.Ntsc;
         value = 0;
-        if (_fastMode) return false;
+        if (_fastMode) return 0;
+        int perLine = _cyclesPerLine, cycle = _cycle + cycles, lines = 0;
+        for (; cycle > perLine; cycle -= perLine) lines++;
+        if (_line + lines >= _linesPerFrame) return -1;
+        bool ntsc = _standard == VideoStandard.Ntsc;
+        byte r11 = _regs[0x11], r18 = _regs[0x18];
+        bool ecm = (r11 & 0x40) != 0;
+        int address = ecm ? 0x39FF : 0x3FFF;
         switch (cycle)
         {
             case 1: case 3: case 5: case 7: case 9:
-                value = _sprPointer[3 + (cycle >> 1)];
-                return true;
-            case >= 11 and <= 15:
-                value = _memory.PeekVic(0x3F00 | (byte)(_refresh + 1));
-                return true;
+                address = ((r18 & 0xF0) << 6) | 0x3F8 | (3 + (cycle >> 1));
+                break;
+            case >= 11 and <= 15:                                    // REF counts down five times in a line
+                address = 0x3F00 | ((_refresh + Math.Clamp(_cycle - 10, 0, 5) - 5 * lines - (cycle - 11)) & 0xFF);
+                break;
             case >= 16 and <= 55:
-                value = _fetchG;
-                return true;
+                if (!_displayState) break;
+                int rc = _rc, column = cycle - 16, vc = _vcBase + column;
+                if (lines > 0)
+                {
+                    rc += _cycle < 58 ? lines : lines - 1;
+                    if (rc > 7) return -1;                           // the end of the row
+                }
+                else if (_cycle >= 14)
+                {
+                    int delta = cycle - Math.Max(_cycle + 1, 16);
+                    column = (_vmli + delta) & 0x3F;
+                    vc = _vc + delta;
+                }
+                address = (r11 & 0x20) != 0
+                    ? ((r18 & 0x08) << 10) | ((vc & 0x3FF) << 3) | rc
+                    : ((r18 & 0x0E) << 10) | (_vbuf[column] << 3) | rc;
+                if (ecm) address &= 0x39FF;
+                break;
             case 56: case 57:
             case 58 or 59 when ntsc:
-                value = _memory.PeekVic((_regs[0x11] & 0x40) != 0 ? 0x39FF : 0x3FFF);
-                return true;
+                break;
             case 58: case 60: case 62: case 64:
-                value = _sprPointer[(cycle - (ntsc ? 60 : 58)) >> 1];
-                return true;
+                address = ((r18 & 0xF0) << 6) | 0x3F8 | ((cycle - (ntsc ? 60 : 58)) >> 1);
+                break;
             default:
-                return false;
+                return 0;
         }
+        value = _memory.PeekVic(address);
+        return 1;
     }
 }
