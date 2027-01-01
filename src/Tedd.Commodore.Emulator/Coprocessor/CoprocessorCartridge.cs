@@ -162,12 +162,19 @@ public sealed class CoprocessorCartridge : ExpansionDevice
     public override void Clock(int systemClockHz)
     {
         _systemClockHz = systemClockHz;
-        if (!_run) return;
-        _accumulator += _spec.FrequencyHz;
-        if (_accumulator < systemClockHz) return;
-        int ticks = (int)(_accumulator / systemClockHz);
-        _accumulator -= (long)ticks * systemClockHz;
-        Advance(ticks);
+        if (_run)
+        {
+            _accumulator += _spec.FrequencyHz;
+            if (_accumulator >= systemClockHz)
+            {
+                int ticks = (int)(_accumulator / systemClockHz);
+                _accumulator -= (long)ticks * systemClockHz;
+                Advance(ticks);
+            }
+        }
+        // RAM that the C64 sees through a window changed (a store of a core, the data port, the I/O 2 window, a
+        // tool): tell the computer that the map changed, so that the 6510 core drops code it compiled from it.
+        if (_memory.WatchHit) ApplyMap();
     }
 
     /// <summary>Advances the co-processor by a number of clock periods (all cores).</summary>
@@ -257,7 +264,11 @@ public sealed class CoprocessorCartridge : ExpansionDevice
         Map(_windowH, out var h, out int ho);
         MapRomL(l, lo);
         MapRomH(h, ho);
+        _memory.Watch(RamUnit(_windowL), RamUnit(_windowH));
+        _memory.WatchHit = false;
     }
+
+    private static int RamUnit(int window) => (window & (WindowRam | WindowOff)) == WindowRam ? window & 0x1FFF : -1;
 
     private void Map(int window, out byte[]? data, out int offset)
     {

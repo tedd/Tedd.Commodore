@@ -22,7 +22,8 @@ What the cartridge can do to the C64 is what such a board can do on the expansio
 * the EXROM and GAME lines, IRQ and NMI.
 
 It cannot write the RAM of the C64 and the VIC-II cannot see its memory. The 6510 must copy data that the
-screen needs.
+screen needs. The 6510 can execute code from a RAM window; when the co-processor changes that code, the 6510
+executes the new code from the next system cycle.
 
 ## Time
 

@@ -456,6 +456,41 @@ public class CoprocessorTests
         Assert.That(b.Machine.PeekMemory(0x8000), Is.EqualTo(cp.Memory.Read8(0)));
     }
 
+    // The 6510 executes code from a RAM window, also with the compiled fast path of a scaled CPU clock; the
+    // co-processor then changes that code (a store, no CPU write) or moves the window.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Code_in_a_ram_window_follows_changes_made_by_the_coprocessor(bool scaledCpu)
+    {
+        using var host = Host();
+        Ok(host, "coprocessor", "{\"action\":\"attach\",\"ram_mb\":1,\"autostart\":false}");
+        var cp = (CoprocessorCartridge)host.Machine.Expansion!;
+        var machine = host.Machine;
+        if (scaledCpu) Ok(host, "clock_set", "{\"mhz\":63.055872,\"scaling\":\"cpu\"}");
+        cp.Memory.Write(0x10000, new byte[] { 0xA9, 0x11, 0x60 });      // unit 8: LDA #$11, RTS
+        cp.Memory.Write(0x12000, new byte[] { 0xA9, 0x33, 0x60 });      // unit 9: LDA #$33, RTS
+        machine.WriteMemory(0xDE28, 0x08);
+        machine.WriteMemory(0xDE29, 0x80);
+        machine.WriteMemory(0xDE30, 0x02);                              // EXROM low: ROML at $8000
+        Ok(host, "assemble", "{\"source\":\"* = $C000\\nstart: sei\\nloop: jsr $8000\\n sta $0400\\n jmp loop\\n\",\"set_pc\":true}");
+        for (int i = 0; i < 300_000; i++) machine.Clock();              // long enough for the fast path to compile the loop
+        Assert.That(machine.Ram[0x0400], Is.EqualTo(0x11));
+
+        cp.Memory.Write8(0x10001, 0x22);                                // as a store of the firmware does
+        for (int i = 0; i < 2000; i++) machine.Clock();
+        Assert.That(machine.Ram[0x0400], Is.EqualTo(0x22), "the changed code runs");
+
+        machine.WriteMemory(0xDE22 + 2, 0x01);                          // pointer = $00010001, then the data port
+        machine.WriteMemory(0xDE25, 0x00); machine.WriteMemory(0xDE26, 0x01); machine.WriteMemory(0xDE27, 0x00);
+        machine.WriteMemory(0xDE22, 0x44);
+        for (int i = 0; i < 2000; i++) machine.Clock();
+        Assert.That(machine.Ram[0x0400], Is.EqualTo(0x44), "the code changed through the data port runs");
+
+        cp.WriteIo(0xDE28, 0x09);                                       // move the window to unit 9
+        for (int i = 0; i < 2000; i++) machine.Clock();
+        Assert.That(machine.Ram[0x0400], Is.EqualTo(0x33), "the code of the new window runs");
+    }
+
     private static string? SampleDirectory()
     {
         for (var dir = new System.IO.DirectoryInfo(TestContext.CurrentContext.TestDirectory); dir is not null; dir = dir.Parent)

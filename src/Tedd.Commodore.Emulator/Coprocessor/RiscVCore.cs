@@ -194,16 +194,15 @@ public sealed class RiscVCore
             uint a = x[(ins >> 15) & 31];
             uint b = x[(ins >> 20) & 31];
             uint next = pc + 4;
-            if ((ins & 3) != 3) goto illegalWord;
-            switch ((ins >> 2) & 0x1F)
+            switch (ins & 0x7F)
             {
-                case 0x0D: // LUI
+                case 0x37: // LUI
                     x[rd] = ins & 0xFFFFF000;
                     break;
-                case 0x05: // AUIPC
+                case 0x17: // AUIPC
                     x[rd] = pc + (ins & 0xFFFFF000);
                     break;
-                case 0x1B: // JAL
+                case 0x6F: // JAL
                 {
                     uint imm = (uint)((int)ins >> 31 << 20) | (ins & 0x000FF000) | ((ins >> 9) & 0x800) | ((ins >> 20) & 0x7FE);
                     uint target = pc + imm;
@@ -212,7 +211,7 @@ public sealed class RiscVCore
                     next = target;
                     break;
                 }
-                case 0x19: // JALR
+                case 0x67: // JALR
                 {
                     if (((ins >> 12) & 7) != 0) goto default;
                     uint target = (a + (uint)((int)ins >> 20)) & ~1u;
@@ -221,7 +220,7 @@ public sealed class RiscVCore
                     next = target;
                     break;
                 }
-                case 0x18: // branches
+                case 0x63: // branches
                 {
                     bool taken;
                     switch ((ins >> 12) & 7)
@@ -243,7 +242,7 @@ public sealed class RiscVCore
                     }
                     break;
                 }
-                case 0x00: // loads
+                case 0x03: // loads
                 {
                     uint address = a + (uint)((int)ins >> 20);
                     uint f3 = (ins >> 12) & 7;
@@ -260,7 +259,7 @@ public sealed class RiscVCore
                     x[rd] = f3 switch { 0 => (uint)(sbyte)value, 1 => (uint)(short)value, _ => value };
                     break;
                 }
-                case 0x08: // stores
+                case 0x23: // stores
                 {
                     uint address = a + (uint)(((int)ins >> 25 << 5) | (int)((ins >> 7) & 31));
                     uint f3 = (ins >> 12) & 7;
@@ -280,7 +279,7 @@ public sealed class RiscVCore
                     }
                     break;
                 }
-                case 0x04: // register-immediate
+                case 0x13: // register-immediate
                 {
                     uint imm = (uint)((int)ins >> 20);
                     int shift = (int)(ins >> 20) & 31;
@@ -301,7 +300,7 @@ public sealed class RiscVCore
                     }
                     break;
                 }
-                case 0x0C: // register-register
+                case 0x33: // register-register
                 {
                     uint f3 = (ins >> 12) & 7;
                     uint f7 = ins >> 25;
@@ -334,9 +333,9 @@ public sealed class RiscVCore
                     }
                     break;
                 }
-                case 0x03: // FENCE: nothing to do
+                case 0x0F: // FENCE: nothing to do
                     break;
-                case 0x0B: // atomics
+                case 0x2F: // atomics
                 {
                     if (((ins >> 12) & 7) != 2) goto illegal;
                     if (a > fetchLimit || (a & 3) != 0) { cause = (ins >> 27) == 2 ? 5u : 7u; trapValue = a; goto trap; }
@@ -366,7 +365,7 @@ public sealed class RiscVCore
                     }
                     break;
                 }
-                case 0x1C: // system
+                case 0x73: // system
                 {
                     uint f3 = (ins >> 12) & 7;
                     if (f3 == 0)
@@ -420,9 +419,6 @@ public sealed class RiscVCore
             n++;
             continue;
 
-        illegalWord:
-            cause = 2;
-            trapValue = ins;
         trap:
             Pc = pc;
             _executed = n;

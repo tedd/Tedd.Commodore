@@ -15,6 +15,7 @@ public sealed class CoprocessorMemory
     public const int PageSize = 0x10000;
 
     private readonly byte[]?[] _pages;
+    private readonly byte[] _watch;      // one entry for each 8 KiB unit: 1 = a write to it sets WatchHit
 
     public CoprocessorMemory(uint size)
     {
@@ -22,6 +23,7 @@ public sealed class CoprocessorMemory
             throw new ArgumentOutOfRangeException(nameof(size), "The RAM size must be a multiple of 64 KiB.");
         Size = size;
         _pages = new byte[size / PageSize][];
+        _watch = new byte[size / 8192];
     }
 
     /// <summary>Number of bytes.</summary>
@@ -36,6 +38,20 @@ public sealed class CoprocessorMemory
             foreach (var p in _pages) if (p is not null) n++;
             return n;
         }
+    }
+
+    /// <summary>
+    /// Set by a write to a watched 8 KiB unit (see <see cref="Watch"/>). The cartridge watches the units that the
+    /// C64 sees through the ROML and ROMH windows, because the 6510 core can hold compiled code for them.
+    /// </summary>
+    public bool WatchHit { get; set; }
+
+    /// <summary>Watches the given 8 KiB units (-1 = none) and no others.</summary>
+    public void Watch(int unitA, int unitB)
+    {
+        Array.Clear(_watch, 0, _watch.Length);
+        if (unitA >= 0 && unitA < _watch.Length) _watch[unitA] = 1;
+        if (unitB >= 0 && unitB < _watch.Length) _watch[unitB] = 1;
     }
 
     /// <summary>True when <paramref name="length"/> bytes from <paramref name="address"/> are inside the RAM.</summary>
@@ -54,7 +70,11 @@ public sealed class CoprocessorMemory
         return page is null ? (byte)0 : page[address & 0xFFFF];
     }
 
-    public void Write8(uint address, byte value) => Page((int)(address >> 16))[address & 0xFFFF] = value;
+    public void Write8(uint address, byte value)
+    {
+        if (_watch[address >> 13] != 0) WatchHit = true;
+        Page((int)(address >> 16))[address & 0xFFFF] = value;
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public uint Read16(uint address)
@@ -84,6 +104,7 @@ public sealed class CoprocessorMemory
             Write8(address + 1, (byte)(value >> 8));
             return;
         }
+        if ((_watch[address >> 13] | _watch[(address + 1) >> 13]) != 0) WatchHit = true;
         BinaryPrimitives.WriteUInt16LittleEndian(Page((int)(address >> 16)).AsSpan(offset, 2), (ushort)value);
     }
 
@@ -99,6 +120,7 @@ public sealed class CoprocessorMemory
             Write8(address + 3, (byte)(value >> 24));
             return;
         }
+        if ((_watch[address >> 13] | _watch[(address + 3) >> 13]) != 0) WatchHit = true;
         BinaryPrimitives.WriteUInt32LittleEndian(Page((int)(address >> 16)).AsSpan(offset, 4), value);
     }
 
@@ -127,6 +149,8 @@ public sealed class CoprocessorMemory
             uint a = address + (uint)i;
             int offset = (int)(a & 0xFFFF);
             int n = Math.Min(PageSize - offset, source.Length - i);
+            for (uint unit = a >> 13; unit <= (a + (uint)n - 1) >> 13; unit++)
+                if (_watch[unit] != 0) WatchHit = true;
             source.Slice(i, n).CopyTo(Page((int)(a >> 16)).AsSpan(offset, n));
             i += n;
         }
