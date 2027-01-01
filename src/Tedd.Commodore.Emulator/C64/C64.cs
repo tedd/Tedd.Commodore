@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using Tedd.Commodore.Emulator.Audio;
 using Tedd.Commodore.Emulator.Cpu;
 using Tedd.Commodore.Emulator.IO;
@@ -13,7 +14,7 @@ namespace Tedd.Commodore.Emulator.C64;
 /// Everything advances one system cycle per <see cref="Clock"/> call; see docs/ARCHITECTURE.md ("Machine
 /// timing model") for the ordering.
 /// </summary>
-public sealed class C64 : CommodoreMachine
+public sealed class C64 : CommodoreMachine, ILaggingChips
 {
     public RomSet Roms { get; }
     public C64Memory Memory { get; }
@@ -92,6 +93,14 @@ public sealed class C64 : CommodoreMachine
     /// </summary>
     public override void Clock()
     {
+        ClockWithoutSid();
+        Audio.Clock();
+        ClockPeripherals();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void ClockWithoutSid()
+    {
         Vic.Clock();
         Cia1.Clock();
         Cia2.Clock();
@@ -106,21 +115,45 @@ public sealed class C64 : CommodoreMachine
         {
             ClockScaledCpu();
         }
-        Audio.Clock();
-        ClockPeripherals();
     }
 
-    /// <inheritdoc />
+    private int _sidLag;   // cycles that the SID is behind the other chips, only inside RunFrameCycles
+
+    /// <summary>
+    /// A frame. Gives the same state as <see cref="Clock"/> in a loop; the SID runs in blocks, up to the next access
+    /// to one of its registers.
+    /// </summary>
     protected override int RunFrameCycles()
     {
         int n = 0;
-        while (!FrameDone)
+        Memory.Lagging = this;
+        try
         {
-            Clock();
-            n++;
+            while (!FrameDone)
+            {
+                ClockWithoutSid();
+                _sidLag++;
+                ClockPeripherals();
+                n++;
+            }
+        }
+        finally
+        {
+            Memory.Lagging = null;
+            CatchUpSid();
         }
         return n;
     }
+
+    private void CatchUpSid()
+    {
+        int n = _sidLag;
+        _sidLag = 0;
+        if (n > 0) Audio.Run(n);
+    }
+
+    void ILaggingChips.CatchUpSid() => CatchUpSid();
+    void ILaggingChips.CatchUpAll() => CatchUpSid();
 
     private void ClockScaledCpu()
     {

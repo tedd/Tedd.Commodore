@@ -100,8 +100,12 @@ public sealed class SidResampler
             _phase = next;
             return;
         }
+        CrossBoundary(v);
+    }
 
-        // One or more sample boundaries fall inside this cycle.
+    /// <summary>A cycle with the output <paramref name="v"/> in which one or more sample boundaries fall.</summary>
+    private void CrossBoundary(float v)
+    {
         double remaining = 1.0;
         while (_phase + remaining * _sampleRate >= _clockFrequency)
         {
@@ -114,6 +118,42 @@ public sealed class SidResampler
         }
         _accumulator = v * remaining;
         _phase = remaining * _sampleRate;
+    }
+
+    /// <summary>The same as <paramref name="cycles"/> calls of <see cref="Clock"/>.</summary>
+#if NET8_0_OR_GREATER
+    [System.Runtime.CompilerServices.SkipLocalsInit]
+#endif
+    internal void Run(int cycles)
+    {
+        Span<float> block = stackalloc float[256];
+        int sampleRate = _sampleRate;
+        double clockFrequency = _clockFrequency;
+        while (cycles > 0)
+        {
+            var output = block.Slice(0, Math.Min(cycles, block.Length));
+            _sid.Run(output);
+            cycles -= output.Length;
+
+            double phase = _phase, accumulator = _accumulator;
+            for (int i = 0; i < output.Length; i++)
+            {
+                double next = phase + sampleRate;
+                if (next < clockFrequency)
+                {
+                    accumulator += output[i];
+                    phase = next;
+                    continue;
+                }
+                _phase = phase;
+                _accumulator = accumulator;
+                CrossBoundary(output[i]);
+                phase = _phase;
+                accumulator = _accumulator;
+            }
+            _phase = phase;
+            _accumulator = accumulator;
+        }
     }
 
     /// <summary>

@@ -22,7 +22,7 @@ namespace Tedd.Commodore.Emulator.Audio;
 /// waveform output and $1C voice 3's envelope counter. All other registers are write-only; the chip does not drive
 /// the data bus for them, so <see cref="Read"/> returns 0 and the memory map substitutes the last bus value.
 /// </summary>
-public sealed class Sid6581 : IClockable
+public sealed partial class Sid6581 : IClockable
 {
     /// <summary>Number of registers. Mirrors inside the $D400-$D7FF window are handled by the memory map.</summary>
     public const int RegisterCount = 32;
@@ -459,7 +459,7 @@ public sealed class Sid6581 : IClockable
     /// One oscillator (reSID wave.h/wave.cc WaveformGenerator): 24-bit phase accumulator, 23-bit noise LFSR,
     /// waveform selection, test bit, sync and ring modulation.
     /// </summary>
-    private sealed class WaveformGenerator
+    private sealed partial class WaveformGenerator
     {
         public WaveformGenerator SyncSource = null!;
         public WaveformGenerator SyncDest = null!;
@@ -619,7 +619,7 @@ public sealed class Sid6581 : IClockable
     /// ADSR envelope (reSID envelope.h/envelope.cc EnvelopeGenerator): an 8-bit counter stepped by a 15-bit rate
     /// counter; in decay and release an exponential counter slows the steps as the level falls.
     /// </summary>
-    private sealed class EnvelopeGenerator
+    private sealed partial class EnvelopeGenerator
     {
         private enum EnvState { Attack, DecaySustain, Release }
 

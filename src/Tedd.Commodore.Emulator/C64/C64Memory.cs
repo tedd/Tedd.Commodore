@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using Tedd.Commodore.Emulator.Audio;
 using Tedd.Commodore.Emulator.Bus;
 using Tedd.Commodore.Emulator.IO;
+using Tedd.Commodore.Emulator.Machines;
 using Tedd.Commodore.Emulator.Video;
 
 namespace Tedd.Commodore.Emulator.C64;
@@ -60,6 +61,12 @@ public sealed class C64Memory : IPagedBus, IVicMemory
 
     /// <summary>Optional hook invoked after non-peek hardware I/O chip reads or writes.</summary>
     internal Action? IoAccessed;
+
+    /// <summary>
+    /// Set while the machine lets chips lag behind the CPU (<see cref="C64"/>.RunFrame): called before an access
+    /// that can see or change the state of a chip.
+    /// </summary>
+    internal ILaggingChips? Lagging;
 
     /// <summary>Optional observer of every CPU write into the I/O area (address, value), called before the chip sees it.</summary>
     public Action<ushort, byte>? IoWriteObserver;
@@ -396,6 +403,7 @@ public sealed class C64Memory : IPagedBus, IVicMemory
                 int reg = address & 0x1F;
                 if (Sid is null) return LastBusValue;
                 if (reg < 0x19) return LastSidWrite; // write-only registers return the SID's internal bus latch
+                Lagging?.CatchUpSid();
                 v = peek ? Sid.Peek(reg) : Sid.Read(reg);
                 if (!peek) IoAccessed?.Invoke();
                 return v;
@@ -473,7 +481,11 @@ public sealed class C64Memory : IPagedBus, IVicMemory
 
     private void WriteIo(ushort address, byte value)
     {
-        IoWriteObserver?.Invoke(address, value);
+        if (IoWriteObserver is { } observer)
+        {
+            Lagging?.CatchUpAll();
+            observer(address, value);
+        }
         switch (address >> 8)
         {
             case 0xD0: case 0xD1: case 0xD2: case 0xD3:
@@ -482,6 +494,7 @@ public sealed class C64Memory : IPagedBus, IVicMemory
                 return;
             case 0xD4: case 0xD5: case 0xD6: case 0xD7:
                 LastSidWrite = value;
+                Lagging?.CatchUpSid();
                 Sid?.Write(address & 0x1F, value);
                 IoAccessed?.Invoke();
                 return;
