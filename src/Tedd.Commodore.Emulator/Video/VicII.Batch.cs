@@ -123,6 +123,7 @@ public sealed partial class VicII
     /// </summary>
     internal ulong GraphicsPages(bool lastLine)
     {
+        if (_fastMode) return 0;
         byte r11 = _regs[0x11], r18 = _regs[0x18];
         ulong pages = (r11 & 0x20) != 0
             ? 0xFFFFFFFFUL << ((r18 & 0x08) << 2)
@@ -138,7 +139,7 @@ public sealed partial class VicII
     /// </summary>
     internal bool ReadsWithin(int address14, int cycles)
     {
-        if (cycles <= 0) return false;
+        if (cycles <= 0 || _fastMode) return false;
         byte r11 = _regs[0x11], r18 = _regs[0x18];
         bool ecm = (r11 & 0x40) != 0;
         if (address14 == (ecm ? 0x39FF : 0x3FFF)) return true;

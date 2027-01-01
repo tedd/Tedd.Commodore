@@ -27,7 +27,9 @@ internal sealed class StateDiff
         "VicII._cellG", "VicII._cellV", "VicII._cellC", "VicII._foreground", "VicII._foregroundColumn", "VicII._foregroundEnd",
         "VicII._runs", "VicII._runCount",
         "Drive1541._chipsAt", "Drive1541._horizon", "Drive1541._cpuOffset",
+        "CommodoreMachine._cpuShift", "CommodoreMachine._aheadRatio", "C128._vdcAt", "C128._chipsLag",
         "C64Memory._mapVersion", "C64Memory._guard", "C64Memory._guardBank",
+        "C128Memory._mapVersion", "C128Memory._guard", "C128Memory._guardBase",
     };
 
     private readonly HashSet<object> _seen = new(ReferenceEqualityComparer.Instance);
@@ -66,6 +68,8 @@ internal sealed class StateDiff
         {
             var y = (Array)b;
             if (x.Length != y.Length) { Report(path + ".Length", x.Length, y.Length); return; }
+            if (x is byte[] bytes && bytes.AsSpan().SequenceEqual((byte[])y)) return;
+            if (x is uint[] words && words.AsSpan().SequenceEqual((uint[])y)) return;
             int i = 0, shown = 0;
             bool simple = type.GetElementType()!.IsPrimitive;
             IEnumerator ex = x.GetEnumerator(), ey = y.GetEnumerator();

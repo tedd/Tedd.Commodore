@@ -23,7 +23,7 @@ internal static class Program
             case "compare":
                 return Compare(args[1], args[2]);
             case "diff":
-                return Diff(Select(args, Workloads.All.ToArray()), Option(args, "--frames", 0), Option(args, "--every", 1));
+                return Diff(Select(args, Workloads.All.ToArray()), Option(args, "--frames", 0), Option(args, "--every", 1), args.Contains("--writes"));
             case "png":
                 return Png(Workloads.All.Single(w => w.Id == args[1]), int.Parse(args[2]), args[3]);
 #if DOTNETLAB
@@ -35,7 +35,7 @@ internal static class Program
                 return 0;
 #endif
             default:
-                await Console.Error.WriteLineAsync("usage: SpeedLab time [filter] [--frames n] [--runs n] [--seconds n] | hash [filter] [--clock] | compare file1 file2 | diff [filter] [--frames n] [--every n] | png workload frame file | --harness workspace");
+                await Console.Error.WriteLineAsync("usage: SpeedLab time [filter] [--frames n] [--runs n] [--seconds n] | hash [filter] [--clock] | compare file1 file2 | diff [filter] [--frames n] [--every n] [--writes] | png workload frame file | --harness workspace");
                 return 2;
         }
     }
@@ -96,7 +96,7 @@ internal static class Program
     private static int Hash(Workload[] workloads, bool clock)
     {
         var lines = new string?[workloads.Length];
-        Parallel.For(0, workloads.Length, new ParallelOptions { MaxDegreeOfParallelism = 12 }, i =>
+        Parallel.For(0, workloads.Length, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount * 3 / 4) }, i =>
         {
             var w = workloads[i];
             var m = w.Create();
@@ -145,18 +145,25 @@ internal static class Program
         return errors == 0 ? 0 : 1;
     }
 
-    /// <summary>Runs every workload with RunFrame and with Clock side by side and names the first fields that differ.</summary>
-    private static int Diff(Workload[] workloads, int frames, int every)
+    /// <summary>
+    /// Runs every workload with RunFrame and with Clock side by side and names the first fields that differ.
+    /// <paramref name="writes"/> also names the first I/O write that differs; an observer of the writes keeps the
+    /// chips in step, so an error can hide from it.
+    /// </summary>
+    private static int Diff(Workload[] workloads, int frames, int every, bool writes)
     {
         int errors = 0;
-        Parallel.ForEach(workloads, new ParallelOptions { MaxDegreeOfParallelism = 12 }, w =>
+        Parallel.ForEach(workloads, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount * 3 / 4) }, w =>
         {
             CommodoreMachine? a = w.Create(), b = w.Create();
             if (a is null || b is null) { Console.WriteLine(w.Id + ": files missing"); return; }
             // The writes to I/O registers of the current frame: the first different one is where to look.
             List<string> writesA = new(), writesB = new();
-            a.IoWriteObserver = (address, value) => writesA.Add($"${address:X4}={value:X2} in CPU cycle {a.Cpu.Cycles}");
-            b.IoWriteObserver = (address, value) => writesB.Add($"${address:X4}={value:X2} in CPU cycle {b.Cpu.Cycles}");
+            if (writes)
+            {
+                a.IoWriteObserver = (address, value) => writesA.Add($"${address:X4}={value:X2} in CPU cycle {a.Cpu.Cycles}");
+                b.IoWriteObserver = (address, value) => writesB.Add($"${address:X4}={value:X2} in CPU cycle {b.Cpu.Cycles}");
+            }
             for (int f = 0; f < (frames > 0 ? frames : w.HashFrames); f++)
             {
                 writesA.Clear();
@@ -178,6 +185,7 @@ internal static class Program
                     errors++;
                     Console.WriteLine($"{w.Id}: frame {f}");
                     foreach (var l in found) Console.WriteLine("    " + l);
+                    if (!writes) return;
                     int i = 0;
                     while (i < writesA.Count && i < writesB.Count && writesA[i] == writesB[i]) i++;
                     Console.WriteLine($"    I/O write {i}: {writesB.ElementAtOrDefault(i)}, expected {writesA.ElementAtOrDefault(i)}; before: {(i > 0 ? writesA[i - 1] : "none")}");

@@ -69,6 +69,12 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
     /// <summary>Optional hook invoked after non-peek hardware I/O or MMU register reads or writes.</summary>
     internal Action? IoAccessed;
 
+    /// <summary>
+    /// The machine, while it lets its chips lag behind the CPU: called before an access that can see or change the
+    /// state of a chip.
+    /// </summary>
+    internal C128? Lagging;
+
     /// <summary>Optional observer of every CPU write into the I/O area (address, value), called before the chip sees it.</summary>
     public Action<ushort, byte>? IoWriteObserver;
 
@@ -87,6 +93,10 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
     private readonly int[] _rdBias = new int[256];
     private readonly byte[]?[] _wr = new byte[256][];
     private readonly int[] _wrBias = new int[256];
+    // The same write targets without the pages that the VIC reads (see SetWriteGuard).
+    private readonly byte[]?[] _wrAll = new byte[256][];
+    private ulong _guard;
+    private int _guardBase;     // the first page of the VIC bank in the RAM
     private int _mapVersion;
     private readonly Kind[] _kind = new Kind[256];
     // RAM behind the special pages 0 and $FF
@@ -221,7 +231,12 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
         int bank = Mmu.RamBank;
         byte port = PortLevels();
         _colorCpu = (port & 1) != 0 ? 0 : 0x400;
-        _colorVic = (port & 2) != 0 ? 0 : 0x400;
+        int colorVic = (port & 2) != 0 ? 0 : 0x400;
+        if (colorVic != _colorVic)
+        {
+            Lagging?.BeforeVicAccess();
+            _colorVic = colorVic;
+        }
         _charOffset = c64 ? 0 : C128RomSet.C128CharOffset;
 
         // RAM everywhere first, honouring the common area (always bank 0).
@@ -263,7 +278,56 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
         // keeps executing from ROM); with bank 1 selected the Z80 sees bank 1 RAM there, which is where CP/M
         // keeps its page zero and TPA.
         _z80Bios = !c64 && Mmu.RamBank == 0;
+        Array.Copy(_wr, _wrAll, 256);
+        if (Lagging is { } machine)
+        {
+            if (_guard != 0) ApplyGuard();
+            machine.AfterMapChange();
+        }
     }
+
+    /// <summary>
+    /// Takes pages of the current VIC bank out of the write table (bit 0 = the first page of the bank), so that the
+    /// CPU reports a write to them to <see cref="Lagging"/>; 0 puts all pages back. Returns false when the zero page
+    /// or the stack is among them: the CPU writes those without the table.
+    /// </summary>
+    internal bool SetWriteGuard(ulong bankPages)
+    {
+        int first = (Mmu.VicRamBank << 8) | (VicBank << 6);
+        // The VIC sees the character ROM here, which no write changes.
+        if ((VicBank & 1) == 0 && !_ultimax) bankPages &= ~0x00000000FFFF0000UL;
+        if (bankPages != _guard || first != _guardBase)
+        {
+            if (_guard != 0) Array.Copy(_wrAll, _wr, 256);
+            _guard = bankPages;
+            _guardBase = first;
+            if (_guard != 0) ApplyGuard();
+        }
+        return !IsGuarded(_ram0Off) && !(_wrAll[1] is not null && IsGuarded(_wrBias[1] + 0x100));
+    }
+
+    private void ApplyGuard()
+    {
+        for (int page = 1; page < 256; page++)
+            if (_wrAll[page] is not null && IsGuarded(_wrBias[page] + (page << 8))) _wr[page] = null;
+    }
+
+    /// <summary>True when the VIC can read this byte of <see cref="Ram"/> while the CPU runs.</summary>
+    private bool IsGuarded(int offset)
+    {
+        int page = (offset >> 8) - _guardBase;
+        return (uint)page < 64 && (_guard >> page & 1) != 0;
+    }
+
+    /// <summary>A write to the RAM that does not go through the page table.</summary>
+    private void Store(int offset, byte value)
+    {
+        if (_guard != 0 && IsGuarded(offset)) Lagging?.BeforeGuardedWrite(offset);
+        Ram[offset] = value;
+    }
+
+    /// <summary>True when the last value on the data bus decides what a read of this address returns.</summary>
+    internal bool IsOpenBus(ushort address) => _kind[address >> 8] is Kind.Open or Kind.Io;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void SetRam(int page, int ramOffset)
@@ -403,7 +467,7 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
     public byte PeekWriteTarget(ushort address)
     {
         int page = address >> 8;
-        byte[]? arr = _wr[page];
+        byte[]? arr = _wrAll[page];
         if (arr is not null) return arr[_wrBias[page] + address];
         if (Sid is not null && page == 0xD4 && (address & 0x1F) < 0x19) return Sid.Peek(address & 0x1F);
         return Peek(address);
@@ -449,6 +513,7 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
                 if ((address & 0xFF) < 5) return Mmu.ReadWindow(address & 0xFF);
                 return _romFF is { } rom ? rom[_romFFBias + address] : _ramFF[_ramFFBias + address];
             default:
+                if (!peek) Lagging?.BeforeOpenBusRead();
                 return LastBusValue;
         }
     }
@@ -456,46 +521,67 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
     private byte ReadIo(ushort address, bool peek)
     {
         byte v;
+        var machine = peek ? null : Lagging;
         switch (address >> 8)
         {
             case 0xD0: case 0xD1: case 0xD2: case 0xD3:
-                v = Vic is null ? LastBusValue : (peek ? Vic.Peek(address & 0x3F) : Vic.Read(address & 0x3F));
+            {
+                int reg = address & 0x3F;
+                if (machine is not null)
+                {
+                    if (reg is 0x11 or 0x12) return machine.ReadRaster(reg);
+                    if (VicII.IsVolatileRegister(reg)) machine.BeforeVicAccess();
+                }
+                v = Vic is null ? LastBusValue : (peek ? Vic.Peek(reg) : Vic.Read(reg));
                 if (!peek) IoAccessed?.Invoke();
                 return v;
+            }
             case 0xD4:
             {
                 int reg = address & 0x1F;
                 if (Sid is null) return LastBusValue;
                 if (reg < 0x19) return LastSidWrite;
+                machine?.BeforeSidAccess();
                 v = peek ? Sid.Peek(reg) : Sid.Read(reg);
                 if (!peek) IoAccessed?.Invoke();
                 return v;
             }
             case 0xD5:
-                return Mmu.C64Mode ? LastBusValue : Mmu.Peek(address & 0x0F);
+                if (!Mmu.C64Mode) return Mmu.Peek(address & 0x0F);
+                machine?.BeforeOpenBusRead();
+                return LastBusValue;
             case 0xD6:
+                machine?.BeforeVdcAccess();
                 v = Vdc is null ? LastBusValue : (peek ? Vdc.Peek(address & 1) : Vdc.Read(address & 1));
                 if (!peek) IoAccessed?.Invoke();
                 return v;
             case 0xD8: case 0xD9: case 0xDA: case 0xDB:
+                machine?.BeforeOpenBusRead();
                 return (byte)((LastBusValue & 0xF0) | (ColorRam[_colorCpu + (address & 0x3FF)] & 0x0F));
             case 0xDC:
+                machine?.BeforeCiaAccess(false, address & 0x0F, false);
                 v = Cia1 is null ? LastBusValue : (peek ? Cia1.Peek(address & 0x0F) : Cia1.Read(address & 0x0F));
+                machine?.AfterCiaRead(address & 0x0F);
                 if (!peek) IoAccessed?.Invoke();
                 return v;
             case 0xDD:
+                machine?.BeforeCiaAccess(true, address & 0x0F, false);
                 v = Cia2 is null ? LastBusValue : (peek ? Cia2.Peek(address & 0x0F) : Cia2.Read(address & 0x0F));
+                machine?.AfterCiaRead(address & 0x0F);
                 if (!peek) IoAccessed?.Invoke();
                 return v;
             case 0xDE: case 0xDF:   // I/O 1 and I/O 2 on the expansion port
+                machine?.BeforeOpenBusRead();
                 if (_expansion is { } x)
                 {
+                    machine?.BeforeForeignAccess();
                     v = (peek ? x.PeekIo(address) : x.ReadIo(address)) ?? LastBusValue;
                     if (!peek) IoAccessed?.Invoke();
                     return v;
                 }
                 return LastBusValue;
             default: // $D700-$D7FF is not decoded
+                machine?.BeforeOpenBusRead();
                 return LastBusValue;
         }
     }
@@ -516,6 +602,11 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
 
     private void WriteSpecial(ushort address, byte value)
     {
+        if (_wrAll[address >> 8] is not null)
+        {
+            Store(_wrBias[address >> 8] + address, value);      // a page that SetWriteGuard took out
+            return;
+        }
         switch (_kind[address >> 8])
         {
             case Kind.Port:
@@ -533,7 +624,7 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
                 }
                 else
                 {
-                    _ram0[_ram0Off + address] = value;
+                    Store(_ram0Off + address, value);
                 }
                 return;
             case Kind.Io:
@@ -542,13 +633,17 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
             case Kind.Mmu:
                 if ((address & 0xFF) < 5)
                 {
-                    IoWriteObserver?.Invoke(address, value);
+                    if (IoWriteObserver is { } observer)
+                    {
+                        Lagging?.BeforeForeignAccess();
+                        observer(address, value);
+                    }
                     Mmu.WriteWindow(address & 0xFF, value);
                     IoAccessed?.Invoke();
                 }
                 else
                 {
-                    _ramFF[_ramFFBias + address] = value;
+                    Store(_ramFFBias + address, value);
                 }
                 return;
             default:
@@ -558,26 +653,39 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
 
     private void WriteIo(ushort address, byte value)
     {
-        IoWriteObserver?.Invoke(address, value);
+        var machine = Lagging;
+        if (IoWriteObserver is { } observer)
+        {
+            machine?.BeforeForeignAccess();
+            observer(address, value);
+        }
         switch (address >> 8)
         {
             case 0xD0: case 0xD1: case 0xD2: case 0xD3:
+                machine?.BeforeVicAccess();
                 Vic?.Write(address & 0x3F, value);
+                machine?.AfterVicWrite(address & 0x3F);
                 IoAccessed?.Invoke();
                 return;
             case 0xD4:
                 LastSidWrite = value;
+                machine?.BeforeSidAccess();
                 Sid?.Write(address & 0x1F, value);
                 IoAccessed?.Invoke();
                 return;
             case 0xD5:
                 if (!Mmu.C64Mode)
                 {
-                    Mmu.Write(address & 0x0F, value);
+                    int reg = address & 0x0F;
+                    // The RAM bank and the character set of the VIC.
+                    if (reg is Mmu8722.RegRcr or Mmu8722.RegMcr) machine?.BeforeVicAccess();
+                    Mmu.Write(reg, value);
+                    if (reg == Mmu8722.RegMcr) machine?.AfterMmuModeWrite();
                     IoAccessed?.Invoke();
                 }
                 return;
             case 0xD6:
+                machine?.BeforeVdcAccess();
                 Vdc?.Write(address & 1, value);
                 IoAccessed?.Invoke();
                 return;
@@ -585,14 +693,19 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
                 ColorRam[_colorCpu + (address & 0x3FF)] = (byte)(value & 0x0F);
                 return;
             case 0xDC:
+                machine?.BeforeCiaAccess(false, address & 0x0F, true);
                 Cia1?.Write(address & 0x0F, value);
+                machine?.AfterCiaWrite(false, address & 0x0F);
                 IoAccessed?.Invoke();
                 return;
             case 0xDD:
+                machine?.BeforeCiaAccess(true, address & 0x0F, true);
                 Cia2?.Write(address & 0x0F, value);
+                machine?.AfterCiaWrite(true, address & 0x0F);
                 IoAccessed?.Invoke();
                 return;
             case 0xDE: case 0xDF:   // I/O 1 and I/O 2 on the expansion port
+                machine?.BeforeForeignAccess();
                 _expansion?.WriteIo(address, value);
                 IoAccessed?.Invoke();
                 return;
@@ -630,7 +743,7 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
         if (address < 2)
         {
             LastBusValue = value;
-            _ram0[_ram0Off + address] = value;
+            Store(_ram0Off + address, value);
             return;
         }
         Write(address, value);
@@ -656,7 +769,7 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
         if (port < 0x1000)
         {
             LastBusValue = value;
-            if (Mmu.RamBank == 0) Ram[0xD000 | (port & 0x0FFF)] = value;
+            if (Mmu.RamBank == 0) Store(0xD000 | (port & 0x0FFF), value);
             else WriteZ80(port, value);
         }
         else if ((port & 0xF000) == 0xD000)

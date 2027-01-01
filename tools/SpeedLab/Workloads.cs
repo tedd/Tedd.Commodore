@@ -386,6 +386,144 @@ internal static class Workloads
         BeforeFrame = (m, frame) => { if (frame == 200 && typed is not null) m.TypeText(typed); }
     };
 
+    private static byte[] Rom128(int size, int seed, ushort start)
+    {
+        var rom = new byte[size];
+        var random = new Random(seed);
+        random.NextBytes(rom);
+        for (int i = 0; i < size - 24;) i += Code128(rom, i, random, start + i, z80: false);
+        return rom;
+    }
+
+    /// <summary>
+    /// Random code for both CPUs of a C128: the MMU, the 2 MHz mode, the 80 column chip, the change to the other CPU.
+    /// </summary>
+    private static Workload IoCode128(int seed, double mhz = 0) => new()
+    {
+        Id = $"iocode128-{seed}" + (mhz == 0 ? "" : FormattableString.Invariant($"-{mhz}mhz")),
+        HashFrames = 300,
+        Create = () =>
+        {
+            var kernal = Rom128(C128RomSet.KernalSize, 3, 0xC000);
+            ReadOnlySpan<byte> bios = [0x01, 0x05, 0xD5, 0x3E, 0xB1, 0xED, 0x79, 0x18, 0xFE];   // the 8502 runs
+            bios.CopyTo(kernal.AsSpan(C128RomSet.Z80BiosOffset));
+            for (int i = 0x3FFA; i < 0x4000; i += 2) { kernal[i] = (byte)(i * 37); kernal[i + 1] = 0x21; }
+            var c128 = new C128(new C128RomSet(Rom128(C128RomSet.BasicHalfSize, 1, 0x4000), Rom128(C128RomSet.BasicHalfSize, 2, 0x8000), kernal,
+                Rom128(C128RomSet.CharSize, 4, 0xD000), Rom128(RomSet.BasicSize, 5, 0xA000), Rom128(RomSet.KernalSize, 6, 0xE000), null, "", "random"));
+            if (mhz != 0)
+            {
+                c128.ClockScalingMode = ClockScalingMode.CpuOnly;
+                c128.UseCustomFrequency = true;
+                c128.CustomFrequencyMhz = mhz;
+            }
+            for (int i = 0; i < 200; i++) c128.Clock();
+            FillCode128(c128, seed);
+            return c128;
+        },
+        BeforeFrame = (m, frame) =>
+        {
+            if (frame % 3 == 2 || m.Cpu.Jammed) FillCode128((C128)m, seed * 1000 + frame);
+        }
+    };
+
+    private static void FillCode128(C128 c, int seed)
+    {
+        var random = new Random(seed);
+        if (c.Cpu.Jammed || c.C64Mode && random.Next(4) == 0) c.Reset();
+        // In the 2 MHz mode a loop can have all its instruction boundaries in the middle of a system cycle.
+        for (int i = 0; i < 200 || !c.AtInstructionBoundary && i < 2000; i++)
+        {
+            if (c.Cpu.Jammed) c.Reset();
+            c.Clock();
+        }
+        random.NextBytes(c.Ram);
+        for (int bank = 0; bank < 0x20000; bank += 0x10000)
+        {
+            for (int i = bank + 0x200; i < bank + 0xFFF0;)
+                i += Code128(c.Ram, i, random, i & 0xFFFF, (i & 0xFFFF) is >= 0x8000 and < 0xD000);
+            for (int i = bank + 0xFFFA; i < bank + 0x10000; i += 2) { c.Ram[i] = (byte)random.Next(256); c.Ram[i + 1] = (byte)random.Next(2, 0x80); }
+        }
+        if (!c.C64Mode)
+        {
+            c.Mmu.Write(Mmu8722.RegCr, (byte)(random.Next(2) == 0 ? 0x3E : random.Next(256)));
+            c.Mmu.Write(Mmu8722.RegRcr, (byte)random.Next(256));
+            c.Mmu.Write(Mmu8722.RegP0L, 0);
+            c.Mmu.Write(Mmu8722.RegP1L, 1);
+            for (int i = 1; i < 5; i++) c.Mmu.Write(i, (byte)(random.Next(3) == 0 ? random.Next(256) : 0x3E | random.Next(2) << 6));
+            c.Mmu.Write(Mmu8722.RegMcr, (byte)(random.Next(3) == 0 ? 0xB0 : random.Next(20) == 0 ? 0xF1 : 0xB1));
+        }
+        c.Vic.Write(0x30, (byte)(random.Next(3) == 0 ? 1 : 0));
+        c.Memory.Write(0, 0x2F);
+        c.Memory.Write(1, (byte)(random.Next(4) == 0 ? random.Next(8) : 0x35));
+        c.Cpu.PC = (ushort)random.Next(0x0200, 0x8000);
+        c.Z80.PC = (ushort)random.Next(0x8000, 0xC000);
+        c.Z80.SP = (ushort)random.Next(0x0300, 0xFF00);
+        c.Z80.Halted = false;
+    }
+
+    /// <summary>Writes one piece of random code at <paramref name="i"/> and returns its length (at most 20).</summary>
+    private static int Code128(byte[] memory, int i, Random random, int address, bool z80)
+    {
+        ReadOnlySpan<byte> highBytes = [0xD0, 0xD0, 0xD0, 0xD0, 0xD1, 0xD4, 0xD5, 0xD5, 0xD6, 0xD6, 0xD7, 0xD8, 0xDC, 0xDC, 0xDD, 0xDD, 0xDE, 0xFF, 0xFF, 0x00, 0x01, 0x04, 0x07, 0x10, 0x20, 0x2F, 0x38, 0x3F, 0x48, 0x60, 0xA0, 0xC0, 0xE0];
+        ReadOnlySpan<byte> lowBytes = [0x11, 0x12, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F, 0x00, 0x01, 0x02, 0x03, 0x04, 0x06, 0x0D, 0x0E, 0x0F, 0x20, 0x21, 0x2F, 0x30, 0x1B, 0xFF, 0xF8];
+        byte high = highBytes[random.Next(highBytes.Length)], low = lowBytes[random.Next(lowBytes.Length)], any = (byte)random.Next(256);
+        if (high == 0xD5) low = (byte)random.Next(5);
+        byte[]? body;
+        if (z80)
+        {
+            body = random.Next(24) switch
+            {
+                0 or 1 or 2 => [0x01, low, high, 0xED, 0x79],                     // LD BC,nn; OUT (C),A
+                3 or 4 or 5 => [0x01, low, high, 0xED, 0x78],                     // LD BC,nn; IN A,(C)
+                6 => [0x32, low, high],                                           // LD (nn),A
+                7 => [0x3A, low, high],                                           // LD A,(nn)
+                8 => [0x3E, any],
+                9 => [0x21, any, (byte)random.Next(4, 0xFF)],                     // LD HL,nn
+                10 => [0x06, (byte)random.Next(1, 60), 0x10, 0xFE],               // LD B,n; DJNZ *
+                11 => [0x21, any, 0x30, 0x11, low, 0x20, 0x01, (byte)random.Next(1, 200), 0x00, 0xED, 0xB0],   // LDIR
+                12 => [0xFB, 0xED, 0x56],                                         // EI; IM 1
+                13 when random.Next(6) == 0 => [0xFB, 0x76],                      // EI; HALT
+                14 when random.Next(2) == 0 => [0x01, 0x05, 0xD5, 0x3E, 0xB1, 0xED, 0x79],   // the 8502 runs
+                15 => [0x01, 0x00, 0xD5, 0x3E, (byte)random.Next(256), 0xED, 0x79],
+                16 => [0x01, 0x00, 0xD6, 0x3E, (byte)random.Next(40), 0xED, 0x79, 0x0C, 0x3E, any, 0xED, 0x79],
+                17 => [0x01, 0x30, 0xD0, 0x3E, (byte)random.Next(2), 0xED, 0x79],
+                _ => default
+            };
+            body ??= [any == 0x76 ? (byte)0 : any];
+        }
+        else
+        {
+            int op = any;
+            body = random.Next(110) switch
+            {
+                0 => [0xA9, (byte)random.Next(2), 0x8D, 0x30, 0xD0],                          // 2 MHz on or off
+                1 => [0xA9, 0xB0, 0x8D, 0x05, 0xD5],                                          // the Z80 runs
+                2 or 3 => [0xA9, (byte)(random.Next(3) == 0 ? random.Next(256) : 0x3E | random.Next(2) << 6), 0x8D, 0x00, 0xFF],
+                4 => [0x8D, (byte)random.Next(1, 5), 0xFF],
+                5 => [0xA9, (byte)random.Next(256), 0x8D, 0x06, 0xD5],                        // common RAM, bank of the VIC
+                6 => [0xA9, (byte)random.Next(2), 0x8D, 0x08, 0xD5, 0xA9, (byte)random.Next(256), 0x8D, 0x07, 0xD5],
+                7 => [0xA9, (byte)random.Next(2), 0x8D, 0x0A, 0xD5, 0xA9, (byte)random.Next(256), 0x8D, 0x09, 0xD5],
+                8 or 9 => [0xA9, (byte)random.Next(40), 0x8D, 0x00, 0xD6, 0xA9, (byte)random.Next(256), 0x8D, 0x01, 0xD6, 0xAD, 0x00, 0xD6],
+                10 => [0xA9, 0x3E, 0x8D, 0x00, 0xFF],
+                11 or 12 => [0xA2, (byte)random.Next(1, 90), 0xBD, 0x00, (byte)random.Next(0x20, 0x60), (byte)(random.Next(2) == 0 ? 0x9D : 0x5D), low, (byte)random.Next(0x20, 0x40), 0xCA, 0xD0, 0xF7],
+                13 => [0xA9, (byte)random.Next(8), 0x85, 0x01],
+                14 when random.Next(8) == 0 => [0xA9, 0xF1, 0x8D, 0x05, 0xD5],                // C64 mode
+                15 => [0xA9, (byte)(0x80 | random.Next(32)), 0x8D, 0x0D, 0xDC, 0x58],
+                _ => default
+            };
+            if (body is null)
+            {
+                if ((op & 0x1F) == 0x12 || op is 0x02 or 0x22 or 0x42 or 0x62 || op is 0x00 or 0x40 or 0x60 or 0x6C && random.Next(8) != 0) op = 0xEA;
+                bool three = (op & 0x0C) == 0x0C || (op & 0x1F) is 0x19 or 0x1B || op == 0x20;
+                if (!three) body = [(byte)op];
+                else if (op is 0x20 or 0x4C) body = [(byte)op, (byte)random.Next(256), (byte)random.Next(2, 0x80)];
+                else body = [(byte)op, low, high];
+            }
+        }
+        body.CopyTo(memory.AsSpan(i));
+        return body.Length;
+    }
+
     private static void Ntsc(C64 c) => c.VideoStandard = VideoStandard.Ntsc;
 
     private static void Fast(C64 c)
@@ -444,6 +582,8 @@ internal static class Workloads
         .. Enumerable.Range(25, 4).Select(i => IoCode(i, Ntsc)),
         .. Enumerable.Range(1, 16).Select(DriveCode),
         .. Enumerable.Range(40, 24).Select(IoTurbo),
+        .. Enumerable.Range(1, 24).Select(i => IoCode128(i)),
+        .. Enumerable.Range(25, 12).Select(i => IoCode128(i, Math.Min(TurboMhz[i % TurboMhz.Length], 200))),
     ];
 
     public static IEnumerable<Workload> All => Bench.Concat(Exact);

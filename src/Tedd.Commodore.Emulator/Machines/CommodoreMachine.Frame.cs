@@ -30,7 +30,9 @@ public abstract partial class CommodoreMachine
     private long _vicHorizon, _ciaHorizon, _horizon;
     private long _todTickAt;        // the cycle with the next pulse of the time-of-day clock
     private long _lastLineAt;       // the last line of the frame starts after this cycle
-    private long _cpuOffset;        // Cycles = Cpu.Cycles + Cpu.StallCycles + _cpuOffset while the CPU leads
+    // While the CPU leads: Cycles = (Cpu.Cycles + Cpu.StallCycles + _cpuOffset) >> _cpuShift, rounded up.
+    private long _cpuOffset;
+    private int _cpuShift;
     private bool _cpuLeads;
     private bool _allowBurst;
 
@@ -40,6 +42,7 @@ public abstract partial class CommodoreMachine
     private long _busAt;                // the last system cycle in which the CPU left its value on the data bus
     private bool _runsAhead;
     private double _aheadAccumulator;   // CpuCycleAccumulator at the start of RunAhead
+    private double _aheadRatio;         // CpuCyclesPerCycle at the start of RunAhead
 
     /// <summary>
     /// The smallest number of CPU cycles per system cycle for <see cref="RunAhead"/>: then a system cycle has more
@@ -61,6 +64,32 @@ public abstract partial class CommodoreMachine
     /// Returns false when a page is among them that the CPU writes without that table (zero page and stack).
     /// </summary>
     private protected virtual bool SetWriteGuard(ulong bankPages) => false;
+
+    /// <summary>Runs up to cycle <paramref name="done"/> what only one of the machines has.</summary>
+    private protected virtual void CatchUpOthers(long done) { }
+
+    /// <summary>The same when <see cref="CatchUpOthers"/> starts to count.</summary>
+    private protected virtual void StartOthers(long start) { }
+
+    /// <summary>True when the 6502 runs, and with a fixed number of cycles in each system cycle.</summary>
+    private protected virtual bool CpuCanLead => !IsCpuFrequencyScaled;
+
+    /// <summary>The number of CPU cycles in a system cycle for a CPU with a clock of its own.</summary>
+    private protected virtual double CpuCyclesPerCycle => CpuRatio;
+
+    /// <summary>True when the 6502 stops after the current instruction because another CPU takes over.</summary>
+    private protected virtual bool CpuHandsOver => false;
+
+    /// <summary>The part of the CPU in <see cref="Clock"/>.</summary>
+    private protected virtual void ClockCpu() => ClockScaledCpu(CpuRatio);
+
+    /// <summary>Gives the lines their level at the CPU that runs.</summary>
+    private protected virtual void SetCpuLines(bool ready, bool irq, bool nmi)
+    {
+        Cpu.Rdy = ready;
+        Cpu.Irq = irq;
+        Cpu.Nmi = nmi;
+    }
 
     /// <summary>
     /// True when nothing looks into the machine during the frame: no debugger on the CPU and no device in the
@@ -88,46 +117,21 @@ public abstract partial class CommodoreMachine
         _vicHorizon = _ciaHorizon = _horizon = start;
         _todTickAt = start + CyclesToTodTick();
         _lastLineAt = end - Vic.CurrentCyclesPerLine;
-        _cpuOffset = start - (Cpu.Cycles + Cpu.StallCycles);
-        _cpuLeads = !IsCpuFrequencyScaled;
-        _busAt = start;
+        StartOthers(start);
         // The RAM can be changed between two frames without the CPU.
         Cpu.InvalidateCode();
         Drive?.Cpu.InvalidateCode();
-        Cpu.Lagging = _cpuLeads;
+        SetLead(start);
         SetLagging(true);
         UpdateWriteGuard(start);
         long at = start;
         try
         {
-            if (_cpuLeads)
+            while (at < stop)
             {
-                while (at < stop)
-                {
-                    if (at + 1 >= _horizon) UpdateLines(at + 1);
-                    at += Cpu.RunSteady(Math.Min(_horizon - 1, stop) - at, _allowBurst);
-                }
-            }
-            else
-            {
-                while (at < stop)
-                {
-                    if (at + 1 >= _horizon) UpdateLines(at + 1);
-                    int ahead = RunAhead(at, (int)(Math.Min(_horizon - 1, stop) - at));
-                    if (ahead > 0)
-                    {
-                        _busAt = at += ahead;
-                        continue;
-                    }
-                    at++;
-                    // The CPU writes the zero page and the stack without a callback.
-                    if (!_allowBurst) CatchUpVicAndBus(at);
-                    _scaledAt = at;
-                    _scaledPosition = Cpu.Cycles + Cpu.StallCycles;
-                    long before = Cpu.Cycles;
-                    ClockScaledCpu(CpuRatio);
-                    if (Cpu.Cycles != before) _busAt = at;
-                }
+                if (at + 1 >= _horizon) UpdateLines(at + 1);
+                long last = Math.Min(_horizon - 1, stop);
+                at = _cpuLeads ? Lead(at, last) : Follow(at, last);
             }
         }
         finally
@@ -140,6 +144,62 @@ public abstract partial class CommodoreMachine
         }
     }
 
+    /// <summary>After cycle <paramref name="at"/> another CPU runs, or the same with another clock.</summary>
+    private protected void SetLead(long at)
+    {
+        _cpuLeads = CpuCanLead;
+        Cpu.Lagging = _cpuLeads;
+        SetCpuClock(at, 0);
+        _busAt = at;
+        _horizon = at + 1;
+    }
+
+    /// <summary>
+    /// The CPU has done <paramref name="position"/> of its cycles, of which there are 1 &lt;&lt; <paramref name="shift"/>
+    /// in a system cycle.
+    /// </summary>
+    private protected void SetCpuClock(long position, int shift)
+    {
+        _cpuOffset = position - (Cpu.Cycles + Cpu.StallCycles);
+        _cpuShift = shift;
+    }
+
+    private protected bool AllowBurst => _allowBurst;
+    private protected long Horizon => _horizon;
+
+    /// <summary>A CPU that does not lead starts with system cycle <paramref name="cycle"/>.</summary>
+    private protected void BeginCycle(long cycle)
+    {
+        _scaledAt = cycle;
+        _scaledPosition = -1;
+    }
+
+    /// <summary>True after <see cref="TakeBus"/>: in this system cycle the last value on the data bus is from the CPU.</summary>
+    private protected bool BusTaken => _busAt == _scaledAt;
+    private protected void TakeBus() => _busAt = _scaledAt;
+
+    /// <summary>
+    /// The CPU that leads runs from the end of cycle <paramref name="at"/> up to the end of <paramref name="last"/>,
+    /// or less. Returns the last cycle that is done.
+    /// </summary>
+    private protected virtual long Lead(long at, long last) => at + Cpu.RunSteady(last - at, _allowBurst);
+
+    /// <summary>The same for a CPU with a clock of its own.</summary>
+    private protected virtual long Follow(long at, long last)
+    {
+        int ahead = RunAhead(at, (int)(last - at));
+        if (ahead > 0) return _busAt = at + ahead;
+        at++;
+        // The CPU writes the zero page and the stack without a callback.
+        if (!_allowBurst) CatchUpVicAndBus(at);
+        _scaledAt = at;
+        _scaledPosition = Cpu.Cycles + Cpu.StallCycles;
+        long before = Cpu.Cycles;
+        ClockCpu();
+        if (Cpu.Cycles != before) _busAt = at;
+        return at;
+    }
+
     /// <summary>
     /// A CPU with a clock of its own runs whole instructions for up to <paramref name="cycles"/> system cycles in which
     /// its lines keep their level. An instruction belongs to the system cycle in which it starts. Returns the number of
@@ -147,13 +207,14 @@ public abstract partial class CommodoreMachine
     /// </summary>
     private int RunAhead(long at, int cycles)
     {
-        double ratio = CpuRatio, accumulator = CpuCycleAccumulator;
-        if (cycles < 2 || ratio < MinimumLeadRatio || !Cpu.Rdy || !_allowBurst || accumulator + ratio is < 2.0 || accumulator + ratio > ratio * MaxDueCycles)
+        double ratio = CpuCyclesPerCycle, accumulator = CpuCycleAccumulator;
+        if (cycles < 2 || CpuHandsOver || CpuRatio < MinimumLeadRatio || !Cpu.Rdy || !_allowBurst || accumulator + ratio is < 2.0 || accumulator + ratio > ratio * MaxDueCycles)
             return 0;
         long start = Cpu.Cycles;
         _scaledAt = at;
         _scaledPosition = start;
         _aheadAccumulator = accumulator;
+        _aheadRatio = ratio;
         _runsAhead = true;
         long ran = Cpu.RunInstructions((long)(accumulator + cycles * ratio));
         _runsAhead = false;
@@ -164,7 +225,7 @@ public abstract partial class CommodoreMachine
             // and the CPU does the rest of it.
             cycles = SystemCycle(Cpu.InstructionStart - start);
             long rest = (long)(accumulator + cycles * ratio) - ran;
-            if (rest > 0)
+            if (rest > 0 && !CpuHandsOver)
             {
                 _scaledAt = at + cycles;
                 _scaledPosition = -1;
@@ -181,7 +242,7 @@ public abstract partial class CommodoreMachine
     /// </summary>
     private int SystemCycle(long position)
     {
-        double ratio = CpuRatio, due = position + 1 - _aheadAccumulator;
+        double ratio = _aheadRatio, due = position + 1 - _aheadAccumulator;
         int cycle = Math.Max((int)(due / ratio), 1);
         while (cycle * ratio < due) cycle++;
         return cycle;
@@ -206,16 +267,14 @@ public abstract partial class CommodoreMachine
                 _ciaHorizon = Math.Min(_ciaHorizon, _todTickAt + 1);
         }
         _horizon = Math.Min(_vicHorizon, _ciaHorizon);
-        Cpu.Rdy = !Vic.Ba;
-        Cpu.Irq = Vic.Irq || Cia1.IrqLine;
-        Cpu.Nmi = Cia2.IrqLine || Keyboard.RestorePressed;
+        SetCpuLines(!Vic.Ba, Vic.Irq || Cia1.IrqLine, Cia2.IrqLine || Keyboard.RestorePressed);
     }
 
     #region Catching up
 
     /// <summary>The cycle of the current access of the CPU.</summary>
-    private long AccessCycle =>
-        _cpuLeads ? Cpu.Cycles + Cpu.StallCycles + _cpuOffset :
+    private protected long AccessCycle =>
+        _cpuLeads ? (Cpu.Cycles + Cpu.StallCycles + _cpuOffset + _cpuShift) >> _cpuShift :
         _runsAhead ? _scaledAt + SystemCycle(Cpu.InstructionStart - _scaledPosition) : _scaledAt;
 
     private void CatchUpVic(long cycle)
@@ -232,7 +291,7 @@ public abstract partial class CommodoreMachine
     /// The same before the first access of a CPU with a clock of its own in <paramref name="cycle"/>: the bus keeps
     /// the last value that the VIC put on it after the last access of the CPU.
     /// </summary>
-    private void CatchUpVicAndBus(long cycle)
+    private protected void CatchUpVicAndBus(long cycle)
     {
         CatchUpVic(Math.Max(Math.Min(_busAt, cycle), cycle - 8));    // the VIC does an access in every few cycles
         for (; _vicAt < cycle; _vicAt++) Vic.Clock();
@@ -296,6 +355,7 @@ public abstract partial class CommodoreMachine
         CatchUpCias(cycle);
         while (_todTickAt <= done) TickTod();
         CatchUpSound(done);
+        CatchUpOthers(done);
         CatchUpDrive(done);
         _todAccumulator += (int)(done - _todAt) * _currentTodHz;
         _todAt = done;
@@ -317,7 +377,7 @@ public abstract partial class CommodoreMachine
 
     internal void AfterVicWrite(int reg)
     {
-        if (reg is 0x11 or 0x18) UpdateWriteGuard(_vicAt);
+        if (reg is 0x11 or 0x18 or 0x30) UpdateWriteGuard(_vicAt);
         if (VicRegisterMovesLine(reg)) MoveVicHorizon();
     }
 
@@ -375,6 +435,9 @@ public abstract partial class CommodoreMachine
         CatchUpAll(cycle, cycle - 1);
     }
 
+    /// <summary>After the memory map of the CPU is different.</summary>
+    internal void AfterMapChange() => UpdateWriteGuard(_vicAt);
+
     private static bool VicRegisterMovesLine(int reg) => Video.VicII.IsLineRegister(reg);
 
     private void MoveVicHorizon()
@@ -389,7 +452,15 @@ public abstract partial class CommodoreMachine
         if (_cpuLeads || _runsAhead) Cpu.RequestBurstExit();
     }
 
-    private void UpdateWriteGuard(long cycle) => _allowBurst = SetWriteGuard(Vic.GraphicsPages(cycle > _lastLineAt));
+    private void UpdateWriteGuard(long cycle)
+    {
+        bool allowed = _allowBurst;
+        _allowBurst = SetWriteGuard(Vic.GraphicsPages(cycle > _lastLineAt));
+        if (!allowed || _allowBurst) return;
+        // The CPU is about to write such a page without a callback: stop it, or do the reads of this cycle first.
+        if (_cpuLeads || _runsAhead) Cpu.RequestBurstExit();
+        CatchUpVic(AccessCycle);
+    }
 
     #endregion
 }

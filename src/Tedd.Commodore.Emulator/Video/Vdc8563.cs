@@ -240,10 +240,13 @@ public sealed class Vdc8563 : IClockable
     #region Clock
 
     /// <summary>One system cycle: advances the raster by ~16 dots; renders at the end of every VDC frame.</summary>
-    public void Clock()
+    public void Clock() => Run(1);
+
+    /// <summary>The same as <paramref name="cycles"/> calls of <see cref="Clock"/>.</summary>
+    internal void Run(int cycles)
     {
-        _cycles++;
-        _dotAccumulator += DotsPerCycleFp;
+        _cycles += cycles;
+        _dotAccumulator += cycles * DotsPerCycleFp;
         long lineDots = (long)LineDots << 16;
         while (_dotAccumulator >= lineDots)
         {

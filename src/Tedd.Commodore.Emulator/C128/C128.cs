@@ -153,82 +153,188 @@ public sealed class C128 : CommodoreMachine
         bool irq = Vic.Irq || Cia1.IrqLine || Memory.Expansion is { Irq: true };
         bool nmi = Cia2.IrqLine || Keyboard.RestorePressed || Memory.Expansion is { Nmi: true };
 
-        if (_z80Running)
-        {
-            Z80.Irq = irq;
-            Z80.SetNmi(nmi);
-            if (!Vic.Ba)
-            {
-                if (!IsCpuFrequencyScaled)
-                {
-                    _z80Budget += 2;
-                    while (_z80Budget > 0)
-                    {
-                        _z80Budget -= Z80.Step();
-                        if (!Mmu.Z80Active)
-                        {
-                            _z80Running = false;
-                            _z80Budget = 0;
-                            break;
-                        }
-                    }
-                }
-                else
-                {
-                    _z80ScaledBudget += 2.0 * SpeedMultiplier;
-                    double maxZ80Cap = Math.Max(32.0, SpeedMultiplier * 128.0);
-                    if (_z80ScaledBudget > maxZ80Cap)
-                        _z80ScaledBudget = maxZ80Cap;
-                    while (_z80ScaledBudget >= 1.0)
-                    {
-                        _z80ScaledBudget -= Z80.Step();
-                        if (!Mmu.Z80Active)
-                        {
-                            _z80Running = false;
-                            _z80Budget = 0;
-                            _z80ScaledBudget = 0.0;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        else if (!IsCpuFrequencyScaled)
-        {
-            Cpu.Rdy = !Vic.Ba;
-            Cpu.Irq = irq;
-            Cpu.Nmi = nmi;
-            Cpu.Clock();
-            if (Vic.FastMode && !(Mmu.Z80Active && Cpu.AtInstructionBoundary))
-            {
-                Cpu.Rdy = !Vic.Ba;
-                Cpu.Clock();
-            }
-            if (Mmu.Z80Active && Cpu.AtInstructionBoundary)
-            {
-                _z80Running = true;
-                _z80Budget = 0;
-            }
-        }
-        else
-        {
-            Cpu.Rdy = !Vic.Ba;
-            Cpu.Irq = irq;
-            Cpu.Nmi = nmi;
-            ClockScaledCpu(CpuRatio * (Vic.FastMode ? 2.0 : 1.0));
-            if (Mmu.Z80Active && Cpu.AtInstructionBoundary)
-            {
-                _z80Running = true;
-                _z80Budget = 0;
-                _z80ScaledBudget = 0.0;
-                CpuCycleAccumulator = 0.0;
-            }
-        }
-
+        SetCpuLines(!Vic.Ba, irq, nmi);
+        ClockCpu();
         Audio.Clock();
         Vdc.Clock();
         ClockPeripherals();
     }
+
+    private protected override void SetCpuLines(bool ready, bool irq, bool nmi)
+    {
+        if (_z80Running)
+        {
+            Z80.Irq = irq;
+            Z80.SetNmi(nmi);
+        }
+        else
+        {
+            base.SetCpuLines(ready, irq, nmi);
+        }
+    }
+
+    private protected override void ClockCpu()
+    {
+        if (_z80Running)
+        {
+            if (!Vic.Ba) ClockZ80();
+        }
+        else
+        {
+            if (IsCpuFrequencyScaled)
+            {
+                ClockScaledCpu(CpuCyclesPerCycle);
+            }
+            else
+            {
+                Cpu.Clock();
+                if (Vic.FastMode && !Z80TakesOver) Cpu.Clock();
+            }
+            if (Z80TakesOver) StartZ80();
+        }
+    }
+
+    private bool Z80TakesOver => Mmu.Z80Active && Cpu.AtInstructionBoundary;
+
+    private void StartZ80()
+    {
+        _z80Running = true;
+        _z80Budget = 0;
+        if (!IsCpuFrequencyScaled) return;
+        _z80ScaledBudget = 0.0;
+        CpuCycleAccumulator = 0.0;
+    }
+
+    /// <summary>The instructions of the Z80 that start in this system cycle.</summary>
+    private void ClockZ80()
+    {
+        if (!IsCpuFrequencyScaled)
+        {
+            _z80Budget += 2;
+            while (_z80Budget > 0)
+            {
+                _z80Budget -= StepZ80();
+                if (Mmu.Z80Active) continue;
+                _z80Running = false;
+                _z80Budget = 0;
+            }
+            return;
+        }
+        _z80ScaledBudget += 2.0 * SpeedMultiplier;
+        double maxZ80Cap = Math.Max(32.0, SpeedMultiplier * 128.0);
+        if (_z80ScaledBudget > maxZ80Cap)
+            _z80ScaledBudget = maxZ80Cap;
+        while (_z80ScaledBudget >= 1.0)
+        {
+            _z80ScaledBudget -= StepZ80();
+            if (Mmu.Z80Active) continue;
+            _z80Running = false;
+            _z80Budget = 0;
+            _z80ScaledBudget = 0.0;
+        }
+    }
+
+    #region The chips lag behind the CPU (see CommodoreMachine.Frame.cs)
+
+    private long _vdcAt;        // the last cycle that the VDC has done
+    private bool _chipsLag;
+
+    private protected override bool SupportsLagging => Z80.AccessTracker is null;
+
+    private protected override byte BusValue { get => Memory.LastBusValue; set => Memory.LastBusValue = value; }
+
+    private protected override void SetLagging(bool lagging)
+    {
+        _chipsLag = lagging;
+        Memory.Lagging = lagging ? this : null;
+    }
+
+    private protected override bool SetWriteGuard(ulong bankPages) => Memory.SetWriteGuard(bankPages);
+
+    private protected override void StartOthers(long start) => _vdcAt = start;
+
+    private protected override void CatchUpOthers(long done)
+    {
+        int n = (int)(done - _vdcAt);
+        if (n <= 0) return;
+        _vdcAt = done;
+        Vdc.Run(n);
+    }
+
+    /// <summary>Before the VDC is read or written.</summary>
+    internal void BeforeVdcAccess() => CatchUpOthers(AccessCycle - 1);
+
+    /// <summary>After a write to the mode register of the MMU.</summary>
+    internal void AfterMmuModeWrite()
+    {
+        if (Mmu.Z80Active) Cpu.RequestBurstExit();
+    }
+
+    private protected override bool CpuCanLead => !_z80Running && !IsCpuFrequencyScaled;
+
+    private protected override double CpuCyclesPerCycle => CpuRatio * (Vic.FastMode ? 2.0 : 1.0);
+
+    private protected override bool CpuHandsOver => Mmu.Z80Active;
+
+    private protected override long Lead(long at, long last)
+    {
+        int shift = Vic.FastMode ? 1 : 0;
+        SetCpuClock(at << shift, shift);
+        if (Mmu.Z80Active)
+        {
+            // The Z80 takes over after this instruction.
+            at++;
+            ClockCpu();
+        }
+        else
+        {
+            int cycles = Cpu.RunSteady((last - at) << shift, AllowBurst);
+            at += (cycles + shift) >> shift;
+            if (Vic.FastMode && (shift == 0 || (cycles & 1) != 0) && !Z80TakesOver)
+            {
+                // The second half of a cycle in whose first half an access changed a line or the clock.
+                SetCpuClock(2 * at - 1, 1);
+                Cpu.Clock();
+            }
+            if (Z80TakesOver) StartZ80();
+        }
+        if (_z80Running) SetLead(at);
+        return at;
+    }
+
+    private protected override long Follow(long at, long last)
+    {
+        bool z80 = _z80Running;
+        if (!z80)
+        {
+            at = base.Follow(at, last);
+            if (!_z80Running && Z80TakesOver) StartZ80();
+        }
+        else
+        {
+            if (Vic.Ba) return last;
+            do
+            {
+                BeginCycle(++at);
+                ClockZ80();
+            } while (_z80Running && at < last && at + 1 < Horizon);
+        }
+        if (_z80Running != z80) SetLead(at);
+        return at;
+    }
+
+    private int StepZ80()
+    {
+        if (!_chipsLag) return Z80.Step();
+        // The first access in a cycle: where nothing drives the bus, the value of the VIC is on it.
+        if (!BusTaken && Memory.IsOpenBus(Z80.PC)) CatchUpVicAndBus(AccessCycle);
+        bool halted = Z80.Halted;
+        int states = Z80.Step();
+        if (!halted || !Z80.Halted) TakeBus();
+        return states;
+    }
+
+    #endregion
 
     /// <inheritdoc />
     public override bool AtInstructionBoundary => _z80Running || Cpu.AtInstructionBoundary;
