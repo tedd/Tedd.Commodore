@@ -37,7 +37,7 @@ public abstract class ExecutionGuard
 /// autostart and program injection. Everything machine specific (the memory map, the boot ROMs, the C128's
 /// second CPU and second video chip) lives in <see cref="C64.C64"/> and <see cref="C128.C128"/>.
 /// </summary>
-public abstract class CommodoreMachine
+public abstract partial class CommodoreMachine
 {
     /// <summary>PAL system clock in Hz (the same for both machines).</summary>
     public const double ClockFrequency = 985248.0;
@@ -318,17 +318,8 @@ public abstract class CommodoreMachine
         return true;
     }
 
-    /// <summary>Inner per-cycle loop for <see cref="RunFrame()"/>; sealed subclasses override to devirtualize <see cref="Clock"/>.</summary>
-    protected virtual int RunFrameCycles()
-    {
-        int n = 0;
-        while (!FrameDone)
-        {
-            Clock();
-            n++;
-        }
-        return n;
-    }
+    /// <summary>Runs the rest of the frame for <see cref="RunFrame()"/> and returns the number of cycles.</summary>
+    protected virtual int RunFrameCycles() => RunFrameLagging();
 
     /// <summary>Runs the given number of cycles.</summary>
     public void RunCycles(long cycles)

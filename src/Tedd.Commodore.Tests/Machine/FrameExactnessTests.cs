@@ -104,6 +104,131 @@ public class FrameExactnessTests
         }, 60);
     }
 
+    // Loops that the CPU compiles or folds, with a raster interrupt that saves the flags to the stack and then to $0400.
+    private const string LoopFrame = """
+                *= $1000
+        start:  sei
+                lda #$7F
+                sta $DC0D
+                lda #$1B
+                sta $D011
+                lda #$14
+                sta $D018
+                lda #0
+                sta $C6
+                lda #$35
+                sta $01
+                lda #<irq
+                sta $FFFE
+                lda #>irq
+                sta $FFFF
+                lda #1
+                sta $D01A
+                cli
+                jmp main
+        irq:    pha
+                txa
+                pha
+                tsx
+                lda $0103,x
+                ldx $FB
+                sta $0400,x
+                inc $FB
+                lda $D012
+                adc #23
+                sta $D012
+                lsr $D019
+                pla
+                tax
+                pla
+                rti
+        """;
+
+    [TestCase("hidden instruction", """
+        main:   ldx #0
+        loop:   lda $20,x
+                bne skip
+                lda #$48
+                .byte $24
+        skip:   pha
+                txa
+                adc $30
+                sta $30
+                pla
+                sta $3000,x
+                inx
+                bne loop
+                jmp main
+        """)]
+    [TestCase("flags at the end of a loop", """
+        main:   ldx #0
+        loop:   cmp #$40
+                lda $31
+                asl
+                adc #7
+                sta $31
+                lsr $32
+                inx
+                bne loop
+                jmp main
+        """)]
+    [TestCase("waits for a key", """
+        main:   lda $C6
+                sta $CC
+                sta $0292
+                beq main
+        """)]
+    [TestCase("fills pages", """
+        main:   ldx #0
+                lda $30
+        loop:   sta $3000,x
+                inx
+                bne loop
+                inc $30
+                jmp main
+        """)]
+    public void Fast_Loops_Match_The_Cycle_Path(string name, string source) =>
+        CompareFrames(Assembler.Assemble(LoopFrame + "\n" + source), _ => { }, 80);
+
+    private sealed class Observer : ExpansionDevice
+    {
+        public readonly System.Collections.Generic.List<(long, int, byte, byte, byte)> Seen = new();
+        public C64? Machine;
+        public Observer() : base("Observer") { }
+        public override void WriteIo(ushort address, byte value)
+        {
+            Seen.Add((Machine!.Cycles, Machine.Vic.RasterLine * 100 + Machine.Vic.RasterCycle, Machine.Sid.Peek(0x1B), Machine.Cia1.Peek(4), value));
+        }
+    }
+
+    [Test]
+    public void A_Device_In_The_Expansion_Port_Sees_The_Chips_In_Step()
+    {
+        var program = Assembler.Assemble("""
+                *= $1000
+        start:  lda #$11
+                sta $DC0E
+                lda #$80
+                sta $D412
+                sta $D40F
+        loop:   inx
+                stx $DE00
+                bne loop
+                beq loop
+        """);
+        var reference = Machine(program);
+        var machine = Machine(program);
+        Observer a = new() { Machine = reference }, b = new() { Machine = machine };
+        reference.AttachExpansion(a);
+        machine.AttachExpansion(b);
+        bool done = false;
+        reference.Vic.FrameCompleted += () => done = true;
+        while (!done) reference.Clock();
+        machine.RunFrame();
+        Assert.That(a.Seen, Is.Not.Empty);
+        Assert.That(b.Seen, Is.EqualTo(a.Seen));
+    }
+
     [Test]
     public void SpeedTest_Compute_Phase_Finds_No_Errors()
     {

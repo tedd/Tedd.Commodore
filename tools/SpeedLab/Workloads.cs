@@ -142,6 +142,69 @@ internal static class Workloads
         c64.Cpu.PC = (ushort)random.Next(0x0200, 0x8000);
     }
 
+    /// <summary>
+    /// Random instructions with addresses that are mostly I/O registers and the memory that the VIC reads, and with
+    /// short loops, which the CPU compiles: for the order of the accesses in a frame.
+    /// </summary>
+    private static Workload IoCode(int seed, Action<C64>? setup = null) => new()
+    {
+        Id = $"iocode-{seed}" + (setup is null ? "" : "-ntsc"),
+        HashFrames = 300,
+        Create = () =>
+        {
+            var c64 = RomFree(Assemble("chaos.asm"), setup);
+            FillIoCode(c64, seed);
+            return c64;
+        },
+        BeforeFrame = (m, frame) =>
+        {
+            if (frame % 3 == 2 || m.Cpu.Jammed) FillIoCode((C64)m, seed * 1000 + frame);
+        }
+    };
+
+    private static void FillIoCode(C64 c64, int seed)
+    {
+        ReadOnlySpan<byte> highBytes = [0xD0, 0xD0, 0xD0, 0xD0, 0xD1, 0xD4, 0xD8, 0xDC, 0xDC, 0xDD, 0xDD, 0xDE, 0x00, 0x01, 0x04, 0x07, 0x10, 0x20, 0x2F, 0x38, 0x3F, 0x48, 0x60, 0xA0, 0xC0, 0xE0];
+        ReadOnlySpan<byte> lowBytes = [0x11, 0x12, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x0D, 0x0E, 0x0F, 0x20, 0x21, 0x1B, 0xFF, 0xF8];
+        var random = new Random(seed);
+        while (!c64.Cpu.AtInstructionBoundary && !c64.Cpu.Jammed) c64.Clock();
+        if (c64.Cpu.Jammed) c64.Reset();
+        for (int i = 0; i < 16; i++) c64.Clock();
+        while (!c64.Cpu.AtInstructionBoundary) c64.Clock();
+        c64.Memory.Write(0, 0x2F);
+        c64.Memory.Write(1, (byte)(random.Next(4) == 0 ? random.Next(8) : 0x35));
+        var ram = c64.Memory.Ram;
+        random.NextBytes(ram.AsSpan(2));
+        int loops = random.Next(3);
+        for (int i = 0x200; i < 0xFFF0;)
+        {
+            int op = random.Next(256);
+            if ((op & 0x1F) == 0x12 || op is 0x02 or 0x22 or 0x42 or 0x62) continue;
+            if (op is 0x00 or 0x40 or 0x60 or 0x6C && random.Next(8) != 0) continue;
+            if (random.Next(40) < loops)
+            {
+                // LDX #n, loop: two instructions, DEX, BNE loop
+                ReadOnlySpan<byte> body = [0xA2, (byte)random.Next(1, 90), 0xBD, 0x00, (byte)random.Next(0x20, 0x60), (byte)(random.Next(2) == 0 ? 0x9D : 0x5D), (byte)random.Next(256), (byte)random.Next(0x20, 0x40), 0xCA, 0xD0, 0xF7];
+                body.CopyTo(ram.AsSpan(i));
+                i += body.Length;
+                continue;
+            }
+            bool three = (op & 0x0C) == 0x0C || (op & 0x1F) is 0x19 or 0x1B || op == 0x20;
+            ram[i++] = (byte)op;
+            if (!three) continue;                                // a random operand or the next opcode
+            if (op is 0x20 or 0x4C)
+            {
+                ram[i++] = (byte)random.Next(256);
+                ram[i++] = (byte)random.Next(2, 0xCF);
+                continue;
+            }
+            ram[i++] = lowBytes[random.Next(lowBytes.Length)];
+            ram[i++] = highBytes[random.Next(highBytes.Length)];
+        }
+        for (int i = 0xFFFA; i < 0x10000; i += 2) { ram[i] = (byte)random.Next(256); ram[i + 1] = (byte)random.Next(2, 0xCF); }
+        c64.Cpu.PC = (ushort)random.Next(0x0200, 0x8000);
+    }
+
     private static C64? WithRoms(bool drive, string? disk = null)
     {
         if (RomDirectory is null || !Directory.Exists(RomDirectory)) return null;
@@ -276,6 +339,8 @@ internal static class Workloads
         .. Enumerable.Range(1, 4).Select(i => Chaos(i, 0x2C)),
         .. Enumerable.Range(1, 2).Select(i => Chaos(i, 0x3F, Ntsc)),
         .. Enumerable.Range(1, 8).Select(RandomCode),
+        .. Enumerable.Range(1, 24).Select(i => IoCode(i)),
+        .. Enumerable.Range(25, 4).Select(i => IoCode(i, Ntsc)),
     ];
 
     public static IEnumerable<Workload> All => Bench.Concat(Exact);

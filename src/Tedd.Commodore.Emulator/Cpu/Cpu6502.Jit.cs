@@ -478,10 +478,11 @@ public sealed partial class Cpu6502
                 {
                     outFlags |= liveIn.TryGetValue(insn.BranchTarget, out byte tIn) ? tIn : AllFlags;
                     outFlags |= liveIn.TryGetValue(nextPc, out byte fIn) ? fIn : AllFlags;
+                    if (insn.BranchTarget <= pc) outFlags = AllFlags; // the block can end here: an interrupt pushes P
                 }
                 else if (insn.IsJump)
                 {
-                    outFlags = liveIn.TryGetValue(insn.BranchTarget, out byte tIn) ? tIn : AllFlags;
+                    outFlags = insn.BranchTarget > pc && liveIn.TryGetValue(insn.BranchTarget, out byte tIn) ? tIn : AllFlags;
                 }
                 else if (insn.EndsBlock)
                 {
@@ -524,6 +525,16 @@ public sealed partial class Cpu6502
         int maxPathCycles = 0;
         foreach (var insn in insns.Values)
             maxPathCycles += insn.BaseCycles + (insn.IsBranch ? 2 : 1);
+
+        // An instruction that overlaps another one ("BIT $48" hides a PHA) jumps over it: the place where the two
+        // streams meet has two ways in, so cycles must not stay pending there.
+        for (int i = 0; i + 1 < sortedPcs.Length; i++)
+        {
+            DecodedInsn insn = insns[sortedPcs[i]];
+            ushort next = (ushort)(sortedPcs[i] + insn.Len);
+            if (!insn.IsJump && !insn.EndsBlock && sortedPcs[i + 1] != next && insns.ContainsKey(next))
+                branchTargets.Add(next);
+        }
 
         // Pass 3: Emit DynamicMethod IL with hoisted block cycles, fused loop tails, and in-region JSR/RTS
         JitBlockDelegate del = EmitRegionMethod(startPc, insns, sortedPcs, branchTargets, jsrReturnPcs, neededFlags, liveIn, usesStack);

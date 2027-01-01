@@ -8,7 +8,7 @@ using Tedd.Commodore.Emulator.Machines;
 
 namespace Tedd.Commodore.SpeedLab;
 
-/// <summary>Commands: time, hash, compare, png, --harness (DotNetLab). See README.md.</summary>
+/// <summary>Commands: time, hash, compare, diff, png, --harness (DotNetLab). See README.md.</summary>
 internal static class Program
 {
     public static async Task<int> Main(string[] args)
@@ -21,6 +21,8 @@ internal static class Program
                 return Hash(Select(args, Workloads.All.ToArray()), args.Contains("--clock"));
             case "compare":
                 return Compare(args[1], args[2]);
+            case "diff":
+                return Diff(Select(args, Workloads.All.ToArray()), Option(args, "--frames", 0), Option(args, "--every", 1));
             case "png":
                 return Png(Workloads.All.Single(w => w.Id == args[1]), int.Parse(args[2]), args[3]);
 #if DOTNETLAB
@@ -32,7 +34,7 @@ internal static class Program
                 return 0;
 #endif
             default:
-                await Console.Error.WriteLineAsync("usage: SpeedLab time [filter] [--frames n] [--runs n] [--seconds n] | hash [filter] [--clock] | compare file1 file2 | png workload frame file | --harness workspace");
+                await Console.Error.WriteLineAsync("usage: SpeedLab time [filter] [--frames n] [--runs n] [--seconds n] | hash [filter] [--clock] | compare file1 file2 | diff [filter] [--frames n] [--every n] | png workload frame file | --harness workspace");
                 return 2;
         }
     }
@@ -139,6 +141,41 @@ internal static class Program
             Console.WriteLine($"{group.Key}: different in the 50 frames before frame {bad[1]}");
         }
         Console.WriteLine($"{same} workloads equal, {errors} different");
+        return errors == 0 ? 0 : 1;
+    }
+
+    /// <summary>Runs every workload with RunFrame and with Clock side by side and names the first fields that differ.</summary>
+    private static int Diff(Workload[] workloads, int frames, int every)
+    {
+        int errors = 0;
+        Parallel.ForEach(workloads, new ParallelOptions { MaxDegreeOfParallelism = 12 }, w =>
+        {
+            CommodoreMachine? a = w.Create(), b = w.Create();
+            if (a is null || b is null) { Console.WriteLine(w.Id + ": files missing"); return; }
+            for (int f = 0; f < (frames > 0 ? frames : w.HashFrames); f++)
+            {
+                w.BeforeFrame?.Invoke(a, f);
+                w.BeforeFrame?.Invoke(b, f);
+                a.TypeText("");
+                b.TypeText("");
+                ClockFrame(a);
+                a.TypeText("");
+                b.RunFrame();
+                if (f % every != every - 1) continue;
+                var found = StateDiff.Compare(a, b);
+                // Only RunFrame keeps these two.
+                found.RemoveAll(l => l.Contains(".FrameDone:") || l.Contains("<FrameDone>") || l.Contains("<Frames>") || l.Contains(".Frames:"));
+                if (found.Count == 0) continue;
+                lock (workloads)
+                {
+                    errors++;
+                    Console.WriteLine($"{w.Id}: frame {f}");
+                    foreach (var l in found) Console.WriteLine("    " + l);
+                }
+                return;
+            }
+        });
+        Console.WriteLine($"{workloads.Length - errors} workloads equal, {errors} different");
         return errors == 0 ? 0 : 1;
     }
 

@@ -647,6 +647,68 @@ public sealed class Cia6526 : IClockable
     // ---------------------------------------------------------------------------------------------------------
 
     /// <summary>
+    /// The same as <paramref name="cycles"/> calls of <see cref="Clock"/>. Between two underflows the pipeline
+    /// repeats its own state and only the counters move: those cycles are done in one step.
+    /// </summary>
+    internal void Run(int cycles)
+    {
+        while (cycles > 0)
+        {
+            ulong feed = _feed;
+            if (_delay == (feed | ((feed << 1) & DelayMask)) && !_flagPending && !_alarmPending && !_sdrPending)
+            {
+                int n = cycles;
+                if ((feed & CountA2) != 0) n = Math.Min(n, _ta - 1);
+                if ((feed & CountB2) != 0) n = Math.Min(n, _tb - 1);
+                if (n > 0)
+                {
+                    if ((feed & CountA2) != 0) _ta -= (ushort)n;
+                    if ((feed & CountB2) != 0) _tb -= (ushort)n;
+                    _oneShotA1 = (feed & OneShotA0) != 0;
+                    _oneShotB1 = (feed & OneShotB0) != 0;
+                    _loadA2 = _loadB2 = false;
+                    cycles -= n;
+                    continue;
+                }
+            }
+            Clock();
+            cycles--;
+        }
+    }
+
+    /// <summary>
+    /// Number of the next cycles in which <see cref="IrqLine"/> cannot change if the CPU does not access the chip
+    /// and <see cref="TodTick"/> is not called. May be too small but never too large.
+    /// </summary>
+    internal int QuietCycles()
+    {
+        int mask = _imr & 0x1F;
+        if (IrqLine || (mask == 0 && (_delay & (Interrupt0 | Interrupt1)) == 0)) return int.MaxValue;
+        if ((_delay & (Interrupt0 | Interrupt1)) != 0 || _flagPending || _alarmPending || _sdrPending) return 0;
+
+        // A counter moves by one per cycle at most and underflows at 0 or later.
+        ulong pipe = _feed | _delay;
+        long underflowA = long.MaxValue;
+        if ((pipe & (CountA0 | CountA1 | CountA2 | CountA3)) != 0)
+            underflowA = (_delay & (LoadA0 | LoadA1)) != 0 ? Math.Min(_ta, _latchA) : _ta;
+        long quiet = int.MaxValue;
+        if ((mask & IcrTimerA) != 0 || ((mask & IcrSerial) != 0 && (_cra & 0x40) != 0 && _sdrBitsLeft > 0))
+            quiet = Math.Min(quiet, underflowA - 1);
+        if ((mask & IcrTimerB) != 0)
+        {
+            long counterB = (_delay & (LoadB0 | LoadB1)) != 0 ? Math.Min(_tb, _latchB) : _tb;
+            if ((pipe & (CountB0 | CountB1 | CountB2 | CountB3)) != 0)
+                quiet = Math.Min(quiet, counterB - 1);
+            else if ((_crb & 0x41) == 0x41 && underflowA != long.MaxValue)
+                quiet = Math.Min(quiet, underflowA - 1 + counterB * (_latchA + 1L));
+        }
+        return (int)Math.Max(quiet, 0);
+    }
+
+    /// <summary>True when the alarm of the clock can raise the interrupt line.</summary>
+    internal bool AlarmInterruptEnabled => (_imr & IcrAlarm) != 0;
+
+    /// <summary>
     /// Advances the chip by one system cycle (phi2). Runs the timers, the interrupt logic and the port output pulses
     /// through the Lorenz delay pipeline; see the class remarks for the resulting CPU-visible timing.
     /// </summary>

@@ -103,6 +103,48 @@ public sealed partial class Cpu6502
         return (Cycles + StallCycles) - startTotal;
     }
 
+    private bool _lagging;
+
+    /// <summary>
+    /// Set while the chips of the machine lag behind this CPU (<see cref="RunSteady"/>). An instruction whose
+    /// first access to a chip can change a line that the CPU samples in a later cycle of the same instruction then
+    /// runs cycle by cycle.
+    /// </summary>
+    internal bool Lagging { set => _lagging = value; }
+
+    /// <summary>
+    /// Runs up to <paramref name="cycleCount"/> bus and stall cycles in which <see cref="Irq"/>, <see cref="Nmi"/>
+    /// and <see cref="Rdy"/> keep their level, exactly as that number of <see cref="Clock"/> calls. Returns earlier,
+    /// after the cycle of the access, when a chip access asked for it with <see cref="RequestBurstExit"/>.
+    /// Returns the number of cycles. <paramref name="allowBurst"/> = false sends every write through the bus.
+    /// </summary>
+    internal int RunSteady(long cycleCount, bool allowBurst)
+    {
+        long start = Cycles + StallCycles;
+        long target = start + cycleCount;
+        _burstExitRequested = false;
+        long remaining = cycleCount;
+        do
+        {
+            if (!Rdy && (_fetch || !Table[_currentIdx][_step].IsWrite))
+            {
+                // Nothing but the interrupt inputs moves until RDY changes; their pipeline is three cycles long.
+                StallCycles += remaining;
+                for (long i = Math.Min(remaining, 3); i > 0; i--)
+                    SampleInterrupts();
+                break;
+            }
+            if (allowBurst && remaining >= MaxInstructionCycles && CanEnterFastBurst())
+                RunFastPagedBurst(Cycles + remaining - MaxInstructionCycles, target, exactBudget: true);
+            else
+                Clock();
+            remaining = target - (Cycles + StallCycles);
+        } while (remaining > 0 && !_burstExitRequested);
+        return (int)(Cycles + StallCycles - start);
+    }
+
+    private static bool IsCiaPage(int page) => (page & 0xFE) == 0xDC;
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool CanEnterFastBurst()
     {
@@ -316,7 +358,7 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        val = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                        val = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                         pc = (pc + 1) & 0xFFFF;
                     }
                     lastBus = val;
@@ -349,12 +391,12 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        zpAddr = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                        zpAddr = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                         pc = (pc + 1) & 0xFFFF;
                     }
                     val = zpAddr >= 2
                         ? ReadBounded(zpRam, zpOff + zpAddr)
-                        : ReadSpecialSlow(bus, (ushort)zpAddr, (byte)zpAddr);
+                        : ReadSpecialSlow(bus, (ushort)zpAddr, (byte)zpAddr, cycles + 3);
                     lastBus = val;
                     cycles += 3;
                     goto ApplyReadOp;
@@ -381,16 +423,16 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        baseZp = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                        baseZp = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                         pc = (pc + 1) & 0xFFFF;
                     }
                     int dummy = baseZp >= 2
                         ? ReadBounded(zpRam, zpOff + baseZp)
-                        : ReadSpecialSlow(bus, (ushort)baseZp, (byte)baseZp);
+                        : ReadSpecialSlow(bus, (ushort)baseZp, (byte)baseZp, cycles + 3);
                     zpAddr = (baseZp + zpAddr) & 0xFF;
                     val = zpAddr >= 2
                         ? ReadBounded(zpRam, zpOff + zpAddr)
-                        : ReadSpecialSlow(bus, (ushort)zpAddr, (byte)dummy);
+                        : ReadSpecialSlow(bus, (ushort)zpAddr, (byte)dummy, cycles + 4);
                     lastBus = val;
                     cycles += 4;
                     goto ApplyReadOp;
@@ -422,7 +464,7 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        addr = FetchU16CrossPageSlow((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                        addr = FetchU16CrossPageSlow((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                         pc = (pc + 2) & 0xFFFF;
                         lastBus = addr >> 8;
                     }
@@ -451,7 +493,7 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        baseAddr = FetchU16CrossPageSlow((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                        baseAddr = FetchU16CrossPageSlow((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                         pc = (pc + 2) & 0xFFFF;
                         lastBus = baseAddr >> 8;
                     }
@@ -459,7 +501,12 @@ public sealed partial class Cpu6502
                     addr = (baseAddr + zpAddr) & 0xFFFF;
                     if (lowSum > 0xFF)
                     {
-                        lastBus = ReadMemOutline((ushort)((baseAddr & 0xFF00) | (lowSum & 0xFF)), readPages, readBiases, bus, (byte)lastBus);
+                        if (_lagging && IsCiaPage(baseAddr >> 8))
+                        {
+                            pc = (pc - 3) & 0xFFFF;
+                            goto ExecuteOneViaClockBeforeFetch;
+                        }
+                        lastBus = ReadMemOutline((ushort)((baseAddr & 0xFF00) | (lowSum & 0xFF)), readPages, readBiases, bus, (byte)lastBus, cycles + 4);
                         cycles += 5;
                     }
                     else
@@ -486,7 +533,7 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        ptr0 = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                        ptr0 = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                         pc = (pc + 1) & 0xFFFF;
                     }
                     lastBus = ptr0 >= 2
@@ -495,7 +542,7 @@ public sealed partial class Cpu6502
 #else
                         ? zpRam[zpOff + ptr0]
 #endif
-                        : ReadSpecialSlow(bus, (ushort)ptr0, (byte)ptr0);
+                        : ReadSpecialSlow(bus, (ushort)ptr0, (byte)ptr0, cycles + 3);
                     int ptr = (ptr0 + x) & 0xFF;
                     if ((uint)(ptr - 2) < 253u)
                     {
@@ -503,7 +550,7 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        addr = ReadZpPtrSlow((byte)ptr, zpRam, zpOff, bus, (byte)lastBus);
+                        addr = ReadZpPtrSlow((byte)ptr, zpRam, zpOff, bus, (byte)lastBus, cycles + 4);
                     }
                     lastBus = addr >> 8;
                     cycles += 6;
@@ -527,7 +574,7 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        ptr = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                        ptr = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                         pc = (pc + 1) & 0xFFFF;
                     }
                     int baseAddr;
@@ -537,14 +584,19 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        baseAddr = ReadZpPtrSlow((byte)ptr, zpRam, zpOff, bus, (byte)ptr);
+                        baseAddr = ReadZpPtrSlow((byte)ptr, zpRam, zpOff, bus, (byte)ptr, cycles + 3);
                     }
                     lastBus = baseAddr >> 8;
                     int lowSum = (baseAddr & 0xFF) + y;
                     addr = (baseAddr + y) & 0xFFFF;
                     if (lowSum > 0xFF)
                     {
-                        lastBus = ReadMemOutline((ushort)((baseAddr & 0xFF00) | (lowSum & 0xFF)), readPages, readBiases, bus, (byte)lastBus);
+                        if (_lagging && IsCiaPage(baseAddr >> 8))
+                        {
+                            pc = (pc - 2) & 0xFFFF;
+                            goto ExecuteOneViaClockBeforeFetch;
+                        }
+                        lastBus = ReadMemOutline((ushort)((baseAddr & 0xFF00) | (lowSum & 0xFF)), readPages, readBiases, bus, (byte)lastBus, cycles + 5);
                         cycles += 6;
                     }
                     else
@@ -574,7 +626,7 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        zpAddr = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                        zpAddr = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                         pc = (pc + 1) & 0xFFFF;
                     }
                     lastBus = val;
@@ -588,7 +640,7 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        WriteSpecialSlow(bus, (ushort)zpAddr, (byte)val);
+                        WriteSpecialSlow(bus, (ushort)zpAddr, (byte)val, cycles + 3);
                     }
                     cycles += 3;
                     break;
@@ -612,11 +664,11 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        baseZp = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                        baseZp = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                         pc = (pc + 1) & 0xFFFF;
                     }
                     if (baseZp < 2)
-                        ReadSpecialSlow(bus, (ushort)baseZp, (byte)baseZp);
+                        ReadSpecialSlow(bus, (ushort)baseZp, (byte)baseZp, cycles + 3);
                     int targetZp = (baseZp + zpAddr) & 0xFF;
                     lastBus = val;
                     if (targetZp >= 2)
@@ -629,7 +681,7 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        WriteSpecialSlow(bus, (ushort)targetZp, (byte)val);
+                        WriteSpecialSlow(bus, (ushort)targetZp, (byte)val, cycles + 4);
                     }
                     cycles += 4;
                     break;
@@ -648,7 +700,7 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        addr = FetchU16CrossPageSlow((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                        addr = FetchU16CrossPageSlow((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                         pc = (pc + 2) & 0xFFFF;
                     }
                     cycles += 4;
@@ -668,7 +720,7 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        baseAddr = FetchU16CrossPageSlow((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                        baseAddr = FetchU16CrossPageSlow((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                         pc = (pc + 2) & 0xFFFF;
                         lastBus = baseAddr >> 8;
                     }
@@ -680,7 +732,12 @@ public sealed partial class Cpu6502
                     if (readPages[wrongAddr >> 8] is null)
 #endif
                     {
-                        ReadSpecialSlow(bus, (ushort)wrongAddr, (byte)lastBus);
+                        if (_lagging && IsCiaPage(wrongAddr >> 8))
+                        {
+                            pc = (pc - 3) & 0xFFFF;
+                            goto ExecuteOneViaClockBeforeFetch;
+                        }
+                        ReadSpecialSlow(bus, (ushort)wrongAddr, (byte)lastBus, cycles + 4);
                     }
                     addr = (baseAddr + idx) & 0xFFFF;
                     val = a;
@@ -703,7 +760,7 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        ptr0 = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                        ptr0 = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                         pc = (pc + 1) & 0xFFFF;
                     }
                     lastBus = ptr0 >= 2
@@ -712,11 +769,11 @@ public sealed partial class Cpu6502
 #else
                         ? zpRam[zpOff + ptr0]
 #endif
-                        : ReadSpecialSlow(bus, (ushort)ptr0, (byte)ptr0);
+                        : ReadSpecialSlow(bus, (ushort)ptr0, (byte)ptr0, cycles + 3);
                     int ptr = (ptr0 + x) & 0xFF;
                     addr = (uint)(ptr - 2) < 253u
                         ? ReadBoundedU16(zpRam, zpOff + ptr)
-                        : ReadZpPtrSlow((byte)ptr, zpRam, zpOff, bus, (byte)lastBus);
+                        : ReadZpPtrSlow((byte)ptr, zpRam, zpOff, bus, (byte)lastBus, cycles + 4);
                     val = opcode == 0x81 ? a : (a & x);
                     cycles += 6;
                     goto WriteValToAddr;
@@ -736,12 +793,12 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        ptr = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                        ptr = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                         pc = (pc + 1) & 0xFFFF;
                     }
                     int baseAddr = (uint)(ptr - 2) < 253u
                         ? ReadBoundedU16(zpRam, zpOff + ptr)
-                        : ReadZpPtrSlow((byte)ptr, zpRam, zpOff, bus, (byte)ptr);
+                        : ReadZpPtrSlow((byte)ptr, zpRam, zpOff, bus, (byte)ptr, cycles + 3);
                     lastBus = baseAddr >> 8;
                     int lowSum = (baseAddr & 0xFF) + y;
                     int wrongAddr = (baseAddr & 0xFF00) | (lowSum & 0xFF);
@@ -751,7 +808,12 @@ public sealed partial class Cpu6502
                     if (readPages[wrongAddr >> 8] is null)
 #endif
                     {
-                        ReadSpecialSlow(bus, (ushort)wrongAddr, (byte)lastBus);
+                        if (_lagging && IsCiaPage(wrongAddr >> 8))
+                        {
+                            pc = (pc - 2) & 0xFFFF;
+                            goto ExecuteOneViaClockBeforeFetch;
+                        }
+                        ReadSpecialSlow(bus, (ushort)wrongAddr, (byte)lastBus, cycles + 5);
                     }
                     addr = (baseAddr + y) & 0xFFFF;
                     val = a;
@@ -763,14 +825,14 @@ public sealed partial class Cpu6502
                 // Accumulator Shifts & RMW Memory Opcodes (ASL, ROL, LSR, ROR, DEC, INC, DCP)
                 // =====================================================================
                 case 0x0A: // ASL A
-                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                     p = (p & ~FlagC) | ((a >> 7) & FlagC);
                     a = (a << 1) & 0xFF;
                     p = (p & ~(FlagN | FlagZ)) | (a & FlagN) | (((a - 1) >> 8) & FlagZ);
                     cycles += 2;
                     break;
                 case 0x4A: // LSR A
-                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                     p = (p & ~FlagC) | (a & FlagC);
                     a >>= 1;
                     p = (p & ~(FlagN | FlagZ)) | (((a - 1) >> 8) & FlagZ);
@@ -778,7 +840,7 @@ public sealed partial class Cpu6502
                     break;
                 case 0x2A: // ROL A
                 {
-                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                     int c = p & FlagC;
                     p = (p & ~FlagC) | ((a >> 7) & FlagC);
                     a = ((a << 1) | c) & 0xFF;
@@ -788,7 +850,7 @@ public sealed partial class Cpu6502
                 }
                 case 0x6A: // ROR A
                 {
-                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                     int c = p & FlagC;
                     p = (p & ~FlagC) | (a & FlagC);
                     a = (a >> 1) | (c << 7);
@@ -807,7 +869,7 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        zpAddr = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                        zpAddr = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                         pc = (pc + 1) & 0xFFFF;
                     }
                     cycles += 5;
@@ -825,11 +887,11 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        baseZp = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                        baseZp = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                         pc = (pc + 1) & 0xFFFF;
                     }
                     if (baseZp < 2)
-                        lastBus = ReadSpecialSlow(bus, (ushort)baseZp, (byte)baseZp);
+                        lastBus = ReadSpecialSlow(bus, (ushort)baseZp, (byte)baseZp, cycles + 3);
                     else
                         lastBus = ReadBounded(zpRam, zpOff + baseZp);
                     zpAddr = (baseZp + x) & 0xFF;
@@ -844,8 +906,8 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        val = ReadSpecialSlow(bus, (ushort)zpAddr, (byte)lastBus);
-                        WriteSpecialSlow(bus, (ushort)zpAddr, (byte)val);
+                        val = ReadSpecialSlow(bus, (ushort)zpAddr, (byte)lastBus, cycles - 2);
+                        WriteSpecialSlow(bus, (ushort)zpAddr, (byte)val, cycles - 1);
                     }
                     goto ModifyRmwValZp;
                 }
@@ -861,9 +923,15 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        addr = FetchU16CrossPageSlow((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                        addr = FetchU16CrossPageSlow((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                         pc = (pc + 2) & 0xFFFF;
                         lastBus = addr >> 8;
+                    }
+                    if (_lagging && GetPageArray(readPages, addr >> 8) is null)
+                    {
+                        // The first write can change an interrupt line in the cycle of the second.
+                        pc = (pc - 3) & 0xFFFF;
+                        goto ExecuteOneViaClockBeforeFetch;
                     }
                     cycles += 6;
                     goto ExecuteRmwAbs;
@@ -882,13 +950,18 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        baseAddr = FetchU16CrossPageSlow((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                        baseAddr = FetchU16CrossPageSlow((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                         pc = (pc + 2) & 0xFFFF;
                         lastBus = baseAddr >> 8;
                     }
                     int lowSum = (baseAddr & 0xFF) + idx;
-                    lastBus = ReadMemOutline((ushort)((baseAddr & 0xFF00) | (lowSum & 0xFF)), readPages, readBiases, bus, (byte)lastBus);
                     addr = (baseAddr + idx) & 0xFFFF;
+                    if (_lagging && (GetPageArray(readPages, baseAddr >> 8) is null || GetPageArray(readPages, addr >> 8) is null))
+                    {
+                        pc = (pc - 3) & 0xFFFF;
+                        goto ExecuteOneViaClockBeforeFetch;
+                    }
+                    lastBus = ReadMemOutline((ushort)((baseAddr & 0xFF00) | (lowSum & 0xFF)), readPages, readBiases, bus, (byte)lastBus, cycles + 4);
                     cycles += 7;
                     goto ExecuteRmwAbs;
                 }
@@ -899,10 +972,10 @@ public sealed partial class Cpu6502
                     byte[]? wArr = GetPageArray(writePages, rmwPage);
                     val = rArr is not null
                         ? ReadBounded(rArr, GetPageBias(readBiases, rmwPage) + addr)
-                        : ReadSpecialSlow(bus, (ushort)addr, (byte)lastBus);
+                        : ReadSpecialSlow(bus, (ushort)addr, (byte)lastBus, cycles - 2);
                     if (wArr is null)
                     {
-                        WriteSpecialSlow(bus, (ushort)addr, (byte)val);
+                        WriteSpecialSlow(bus, (ushort)addr, (byte)val, cycles - 1);
                     }
                     goto ModifyRmwValAbs;
                 }
@@ -910,81 +983,81 @@ public sealed partial class Cpu6502
                 // =====================================================================
                 // Implied Register & Flag Opcodes (2 cycles)
                 // =====================================================================
-                case 0x18: lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus); p &= ~FlagC; cycles += 2; break;
-                case 0x38: lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus); p |= FlagC; cycles += 2; break;
+                case 0x18: lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2); p &= ~FlagC; cycles += 2; break;
+                case 0x38: lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2); p |= FlagC; cycles += 2; break;
                 case 0x58: // CLI
                     if (Irq || Nmi || _nmiLatched) { pc = (pc - 1) & 0xFFFF; goto ExecuteOneViaClockBeforeFetch; }
-                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                     p &= ~FlagI;
                     cycles += 2;
                     break;
-                case 0x78: lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus); p |= FlagI; cycles += 2; break;
-                case 0xB8: lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus); p &= ~FlagV; cycles += 2; break;
-                case 0xD8: lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus); p &= ~FlagD; cycles += 2; break;
-                case 0xF8: lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus); p |= FlagD; cycles += 2; break;
+                case 0x78: lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2); p |= FlagI; cycles += 2; break;
+                case 0xB8: lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2); p &= ~FlagV; cycles += 2; break;
+                case 0xD8: lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2); p &= ~FlagD; cycles += 2; break;
+                case 0xF8: lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2); p |= FlagD; cycles += 2; break;
 
                 case 0xCA: // DEX
-                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                     x = (x - 1) & 0xFF;
                     p = (p & ~(FlagN | FlagZ)) | (x & FlagN) | (((x - 1) >> 8) & FlagZ);
                     cycles += 2;
                     break;
                 case 0x88: // DEY
-                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                     y = (y - 1) & 0xFF;
                     p = (p & ~(FlagN | FlagZ)) | (y & FlagN) | (((y - 1) >> 8) & FlagZ);
                     cycles += 2;
                     break;
                 case 0xE8: // INX
-                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                     x = (x + 1) & 0xFF;
                     p = (p & ~(FlagN | FlagZ)) | (x & FlagN) | (((x - 1) >> 8) & FlagZ);
                     cycles += 2;
                     break;
                 case 0xC8: // INY
-                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                     y = (y + 1) & 0xFF;
                     p = (p & ~(FlagN | FlagZ)) | (y & FlagN) | (((y - 1) >> 8) & FlagZ);
                     cycles += 2;
                     break;
                 case 0xAA: // TAX
-                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                     x = a;
                     p = (p & ~(FlagN | FlagZ)) | (x & FlagN) | (((x - 1) >> 8) & FlagZ);
                     cycles += 2;
                     break;
                 case 0xA8: // TAY
-                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                     y = a;
                     p = (p & ~(FlagN | FlagZ)) | (y & FlagN) | (((y - 1) >> 8) & FlagZ);
                     cycles += 2;
                     break;
                 case 0x8A: // TXA
-                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                     a = x;
                     p = (p & ~(FlagN | FlagZ)) | (a & FlagN) | (((a - 1) >> 8) & FlagZ);
                     cycles += 2;
                     break;
                 case 0x98: // TYA
-                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                     a = y;
                     p = (p & ~(FlagN | FlagZ)) | (a & FlagN) | (((a - 1) >> 8) & FlagZ);
                     cycles += 2;
                     break;
                 case 0xBA: // TSX
-                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                     x = s;
                     p = (p & ~(FlagN | FlagZ)) | (x & FlagN) | (((x - 1) >> 8) & FlagZ);
                     cycles += 2;
                     break;
                 case 0x9A: // TXS
-                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                     s = x;
                     cycles += 2;
                     break;
                 case 0xEA:
                 case 0x1A: case 0x3A: case 0x5A: case 0x7A: case 0xDA: case 0xFA: // NOP
-                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                     cycles += 2;
                     break;
 
@@ -1009,7 +1082,7 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        rel = (sbyte)ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                        rel = (sbyte)ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                         pc = (pc + 1) & 0xFFFF;
                     }
                     lastBus = (byte)rel;
@@ -1018,7 +1091,7 @@ public sealed partial class Cpu6502
                         cycles += 2;
                         break;
                     }
-                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                    lastBus = fast3BytePage ? ReadBounded(codeArr!, codeBias + pc) : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 3);
                     int target = (pc + rel) & 0xFFFF;
                     if ((target & 0xFF00) == (pc & 0xFF00))
                     {
@@ -1044,7 +1117,7 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        lastBus = ReadMemOutline((ushort)((pc & 0xFF00) | (target & 0xFF)), readPages, readBiases, bus, (byte)lastBus);
+                        lastBus = ReadMemOutline((ushort)((pc & 0xFF00) | (target & 0xFF)), readPages, readBiases, bus, (byte)lastBus, cycles + 4);
                         pc = target;
                         cycles += 4;
                     }
@@ -1068,7 +1141,7 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        pc = FetchU16CrossPageSlow((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                        pc = FetchU16CrossPageSlow((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                         lastBus = pc >> 8;
                     }
                     cycles += 3;
@@ -1093,10 +1166,10 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        ptr = FetchU16CrossPageSlow((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                        ptr = FetchU16CrossPageSlow((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                     }
-                    byte lo = ReadMemOutline((ushort)ptr, readPages, readBiases, bus, (byte)(ptr >> 8));
-                    byte hi = ReadMemOutline((ushort)((ptr & 0xFF00) | ((ptr + 1) & 0xFF)), readPages, readBiases, bus, lo);
+                    byte lo = ReadMemOutline((ushort)ptr, readPages, readBiases, bus, (byte)(ptr >> 8), cycles + 4);
+                    byte hi = ReadMemOutline((ushort)((ptr & 0xFF00) | ((ptr + 1) & 0xFF)), readPages, readBiases, bus, lo, cycles + 5);
                     lastBus = hi;
                     pc = lo | (hi << 8);
                     cycles += 5;
@@ -1113,7 +1186,7 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        lo = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                        lo = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                         pc = (pc + 1) & 0xFFFF;
                     }
                     byte[]? stkW = GetPageArray(writePages, 1);
@@ -1127,14 +1200,14 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        WriteSpecialSlow(bus, (ushort)(0x0100 | s), (byte)(pc >> 8));
+                        WriteSpecialSlow(bus, (ushort)(0x0100 | s), (byte)(pc >> 8), cycles + 4);
                         s = (s - 1) & 0xFF;
-                        WriteSpecialSlow(bus, (ushort)(0x0100 | s), (byte)pc);
+                        WriteSpecialSlow(bus, (ushort)(0x0100 | s), (byte)pc, cycles + 5);
                         s = (s - 1) & 0xFF;
                     }
                     int hi = fast3BytePage && (pc >> 8) == codePage
                         ? ReadBounded(codeArr!, codeBias + pc)
-                        : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)pc);
+                        : ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)pc, cycles + 6);
                     lastBus = hi;
                     pc = lo | (hi << 8);
                     cycles += 6;
@@ -1159,17 +1232,17 @@ public sealed partial class Cpu6502
                     }
                     else
                     {
-                        lastBus = ReadSpecialSlow(bus, (ushort)(0x0100 | s), (byte)lastBus);
+                        lastBus = ReadSpecialSlow(bus, (ushort)(0x0100 | s), (byte)lastBus, cycles + 3);
                         s = (s + 1) & 0xFF;
-                        lo = ReadSpecialSlow(bus, (ushort)(0x0100 | s), (byte)lastBus);
+                        lo = ReadSpecialSlow(bus, (ushort)(0x0100 | s), (byte)lastBus, cycles + 4);
                         s = (s + 1) & 0xFF;
-                        hi = ReadSpecialSlow(bus, (ushort)(0x0100 | s), (byte)lo);
+                        hi = ReadSpecialSlow(bus, (ushort)(0x0100 | s), (byte)lo, cycles + 5);
                     }
                     int retPc = lo | (hi << 8);
                     byte[]? retArr = GetPageArray(readPages, retPc >> 8);
                     lastBus = retArr is not null
                         ? ReadBounded(retArr, GetPageBias(readBiases, retPc >> 8) + retPc)
-                        : ReadMemOutline((ushort)retPc, readPages, readBiases, bus, (byte)hi);
+                        : ReadMemOutline((ushort)retPc, readPages, readBiases, bus, (byte)hi, cycles + 6);
                     pc = (retPc + 1) & 0xFFFF;
                     cycles += 6;
 #if NET5_0_OR_GREATER
@@ -1209,12 +1282,12 @@ public sealed partial class Cpu6502
                 {
                     int pushVal = opcode == 0x48 ? a : (p | FlagB | FlagU);
                     if (!fast3BytePage)
-                        ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                        ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                     byte[]? stkW = GetPageArray(writePages, 1);
                     if (stkW is not null)
                         WriteBounded(stkW, GetPageBias(writeBiases, 1) + (0x0100 | s), (byte)pushVal);
                     else
-                        WriteSpecialSlow(bus, (ushort)(0x0100 | s), (byte)pushVal);
+                        WriteSpecialSlow(bus, (ushort)(0x0100 | s), (byte)pushVal, cycles + 3);
                     s = (s - 1) & 0xFF;
                     lastBus = pushVal;
                     cycles += 3;
@@ -1224,12 +1297,12 @@ public sealed partial class Cpu6502
                 case 0x68: // PLA
                 {
                     if (!fast3BytePage)
-                        lastBus = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                        lastBus = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                     byte[]? stkR = GetPageArray(readPages, 1);
                     s = (s + 1) & 0xFF;
                     a = stkR is not null
                         ? ReadBounded(stkR, GetPageBias(readBiases, 1) + (0x0100 | s))
-                        : ReadSpecialSlow(bus, (ushort)(0x0100 | s), (byte)lastBus);
+                        : ReadSpecialSlow(bus, (ushort)(0x0100 | s), (byte)lastBus, cycles + 4);
                     lastBus = a;
                     p = (p & ~(FlagN | FlagZ)) | (a & FlagN) | (((a - 1) >> 8) & FlagZ);
                     cycles += 4;
@@ -1240,12 +1313,12 @@ public sealed partial class Cpu6502
                 {
                     if (Irq || Nmi || _nmiLatched) { pc = (pc - 1) & 0xFFFF; goto ExecuteOneViaClockBeforeFetch; }
                     if (!fast3BytePage)
-                        lastBus = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus);
+                        lastBus = ReadMemOutline((ushort)pc, readPages, readBiases, bus, (byte)lastBus, cycles + 2);
                     byte[]? stkR = GetPageArray(readPages, 1);
                     s = (s + 1) & 0xFF;
                     int popped = stkR is not null
                         ? ReadBounded(stkR, GetPageBias(readBiases, 1) + (0x0100 | s))
-                        : ReadSpecialSlow(bus, (ushort)(0x0100 | s), (byte)lastBus);
+                        : ReadSpecialSlow(bus, (ushort)(0x0100 | s), (byte)lastBus, cycles + 4);
                     lastBus = popped;
                     p = (popped | FlagU) & ~FlagB;
                     cycles += 4;
@@ -1272,7 +1345,7 @@ public sealed partial class Cpu6502
                 }
                 else
                 {
-                    val = ReadSpecialSlow(bus, (ushort)addr, (byte)lastBus);
+                    val = ReadSpecialSlow(bus, (ushort)addr, (byte)lastBus, cycles);
                 }
                 lastBus = val;
             }
@@ -1406,7 +1479,7 @@ public sealed partial class Cpu6502
                 }
                 else
                 {
-                    WriteSpecialSlow(bus, (ushort)addr, (byte)val);
+                    WriteSpecialSlow(bus, (ushort)addr, (byte)val, cycles);
                 }
                 goto EndOfInstruction;
             }
@@ -1464,7 +1537,7 @@ public sealed partial class Cpu6502
             if (zpAddr >= 2)
                 WriteBounded(zpRam, zpOff + zpAddr, (byte)val);
             else
-                WriteSpecialSlow(bus, (ushort)zpAddr, (byte)val);
+                WriteSpecialSlow(bus, (ushort)zpAddr, (byte)val, cycles);
             goto EndOfInstruction;
 
         ModifyRmwValAbs:
@@ -1555,7 +1628,7 @@ public sealed partial class Cpu6502
             do
             {
                 Clock();
-            } while (!_fetch && !Jammed && (!exactBudget || Cycles + StallCycles < targetTotal));
+            } while (!_fetch && !Jammed && !(_lagging && _burstExitRequested) && (!exactBudget || Cycles + StallCycles < targetTotal));
 
             pc = PC;
             a = A;
@@ -1710,7 +1783,7 @@ public sealed partial class Cpu6502
 
             int remIters = nextOp == 0xE8 ? (256 - x) : x;
             long fullCycles = remIters * 10L - 1;
-            long maxAllowed = exactBudget ? (targetTotal - cycles) : (cycleLimit - cycles + 10);
+            long maxAllowed = exactBudget ? (targetTotal - StallCycles - cycles) : (cycleLimit - cycles + 10);
             int wBase = GetPageBias(writeBiases, tPage) + baseAddr;
             if (fullCycles <= maxAllowed)
             {
@@ -1753,7 +1826,7 @@ public sealed partial class Cpu6502
             byte[]? wArr = GetPageArray(writePages, stPage);
             if (wArr is null || GetPageArray(readPages, stPage) is null || ReadBounded(zpRam, zpOff + zp1) != 0)
                 return 0;
-            long avail = exactBudget ? (targetTotal - cycles) : (cycleLimit - cycles + 13);
+            long avail = exactBudget ? (targetTotal - StallCycles - cycles) : (cycleLimit - cycles + 13);
             if (avail < 13)
                 return 0;
             long k = avail / 13;
@@ -1819,34 +1892,40 @@ public sealed partial class Cpu6502
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private ushort FetchU16CrossPageSlow(ushort pc, byte[]?[] readPages, int[] readBiases, IPagedBus bus, byte currentLastBus)
+    private ushort FetchU16CrossPageSlow(ushort pc, byte[]?[] readPages, int[] readBiases, IPagedBus bus, byte currentLastBus, long cycle)
     {
-        byte lo = ReadMemOutline(pc, readPages, readBiases, bus, currentLastBus);
-        byte hi = ReadMemOutline((ushort)(pc + 1), readPages, readBiases, bus, lo);
+        byte lo = ReadMemOutline(pc, readPages, readBiases, bus, currentLastBus, cycle);
+        byte hi = ReadMemOutline((ushort)(pc + 1), readPages, readBiases, bus, lo, cycle + 1);
         return (ushort)(lo | (hi << 8));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private byte ReadMemOutline(ushort addr, byte[]?[] readPages, int[] readBiases, IPagedBus bus, byte currentLastBus)
+    private byte ReadMemOutline(ushort addr, byte[]?[] readPages, int[] readBiases, IPagedBus bus, byte currentLastBus, long cycle)
     {
         int page = addr >> 8;
         byte[]? arr = GetPageArray(readPages, page);
         if (arr is not null)
             return ReadBounded(arr, GetPageBias(readBiases, page) + addr);
-        return ReadSpecialSlow(bus, addr, currentLastBus);
+        return ReadSpecialSlow(bus, addr, currentLastBus, cycle);
     }
 
+    /// <summary>
+    /// A read that the page tables cannot answer. <paramref name="cycle"/> is the value of <see cref="Cycles"/> in
+    /// the cycle of the access, as <see cref="Clock"/> would leave it: a machine whose chips lag runs them up to it.
+    /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private byte ReadSpecialSlow(IPagedBus bus, ushort addr, byte currentLastBus)
+    private byte ReadSpecialSlow(IPagedBus bus, ushort addr, byte currentLastBus, long cycle)
     {
+        Cycles = cycle;
         _mapOrIoTouched = true;
         bus.LastBusValue = currentLastBus;
         return bus.ReadSpecial(addr);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void WriteSpecialSlow(IPagedBus bus, ushort addr, byte value)
+    private void WriteSpecialSlow(IPagedBus bus, ushort addr, byte value, long cycle)
     {
+        Cycles = cycle;
 #if NET5_0_OR_GREATER
         if (_jitAnyCompiled)
             InvalidateJitPage(addr >> 8);
@@ -1856,11 +1935,11 @@ public sealed partial class Cpu6502
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private ushort ReadZpPtrSlow(byte ptr, byte[] zpRam, int zpOff, IPagedBus bus, byte currentLastBus)
+    private ushort ReadZpPtrSlow(byte ptr, byte[] zpRam, int zpOff, IPagedBus bus, byte currentLastBus, long cycle)
     {
-        byte lo = ptr >= 2 ? ReadBounded(zpRam, zpOff + ptr) : ReadSpecialSlow(bus, ptr, currentLastBus);
+        byte lo = ptr >= 2 ? ReadBounded(zpRam, zpOff + ptr) : ReadSpecialSlow(bus, ptr, currentLastBus, cycle);
         byte next = (byte)(ptr + 1);
-        byte hi = next >= 2 ? ReadBounded(zpRam, zpOff + next) : ReadSpecialSlow(bus, next, lo);
+        byte hi = next >= 2 ? ReadBounded(zpRam, zpOff + next) : ReadSpecialSlow(bus, next, lo, cycle + 1);
         return (ushort)(lo | (hi << 8));
     }
 

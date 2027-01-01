@@ -34,6 +34,11 @@ public sealed class C64Memory : IPagedBus, IVicMemory
     private readonly int[] _wrBias = new int[256];
     private int _mapVersion;
 
+    // Pages taken out of _wr by SetWriteGuard: one bit per page of the VIC bank _guardBank. _wrAll has them still.
+    private readonly byte[]?[] _wrAll = new byte[256][];
+    private ulong _guard;
+    private int _guardBank;
+
     private ExpansionDevice? _expansion;
     private readonly Action _expansionChanged;
     // The expansion device's ROM windows, taken when the map is computed
@@ -63,10 +68,10 @@ public sealed class C64Memory : IPagedBus, IVicMemory
     internal Action? IoAccessed;
 
     /// <summary>
-    /// Set while the machine lets chips lag behind the CPU (<see cref="C64"/>.RunFrame): called before an access
-    /// that can see or change the state of a chip.
+    /// The machine, while it lets its chips lag behind the CPU: called before an access that can see or change the
+    /// state of a chip.
     /// </summary>
-    internal ILaggingChips? Lagging;
+    internal CommodoreMachine? Lagging;
 
     /// <summary>Optional observer of every CPU write into the I/O area (address, value), called before the chip sees it.</summary>
     public Action<ushort, byte>? IoWriteObserver;
@@ -217,6 +222,36 @@ public sealed class C64Memory : IPagedBus, IVicMemory
         RebuildPageTables();
     }
 
+    /// <summary>
+    /// Takes pages of the current VIC bank out of the write table (bit 0 = the first page of the bank), so that the
+    /// CPU reports a write to them to <see cref="Lagging"/>; 0 puts all pages back. Returns false when the zero page
+    /// or the stack is among them: the CPU writes those without the table.
+    /// </summary>
+    internal bool SetWriteGuard(ulong bankPages)
+    {
+        int bank = VicBank;
+        // The VIC sees the character ROM here, which no write changes.
+        if ((bank & 1) == 0 && !_ultimax) bankPages &= ~0x00000000FFFF0000UL;
+        if (bankPages != _guard || bank != _guardBank)
+        {
+            ApplyGuard(false);
+            _guard = bankPages;
+            _guardBank = bank;
+            ApplyGuard(true);
+        }
+        return bank != 0 || (bankPages & 3) == 0;
+    }
+
+    private void ApplyGuard(bool set)
+    {
+        int page = _guardBank << 6;
+        for (ulong rest = _guard; rest != 0; rest >>= 1, page++)
+            if ((rest & 1) != 0) _wr[page] = set ? null : _wrAll[page];
+    }
+
+    private bool IsGuarded(int address) =>
+        address >> 14 == _guardBank && (_guard >> ((address >> 8) & 0x3F) & 1) != 0;
+
     private void RebuildPageTables()
     {
         // Page 0 has the 6510 port at $0000/$0001, so it uses ReadSpecial/WriteSpecial (with fast ZP RAM path for >= 2).
@@ -300,6 +335,7 @@ public sealed class C64Memory : IPagedBus, IVicMemory
         }
         if (_ultimax) SetWriteRange(0xE0, 0x20, null, 0);
         else SetWriteRange(0xE0, 0x20, Ram, 0xE000);
+        ApplyGuard(true);
     }
 
     private void SetReadRange(int firstPage, int pageCount, byte[]? arr, int targetOffset)
@@ -321,7 +357,7 @@ public sealed class C64Memory : IPagedBus, IVicMemory
         int bias = arr is not null ? targetOffset - (firstPage << 8) : 0;
         for (int i = 0; i < pageCount; i++)
         {
-            _wr[firstPage + i] = arr;
+            _wr[firstPage + i] = _wrAll[firstPage + i] = arr;
             _wrBias[firstPage + i] = bias;
         }
     }
@@ -353,7 +389,7 @@ public sealed class C64Memory : IPagedBus, IVicMemory
     public byte PeekWriteTarget(ushort address)
     {
         int page = address >> 8;
-        byte[]? arr = _wr[page];
+        byte[]? arr = _wrAll[page];
         if (arr is not null) return arr[_wrBias[page] + address];
         if (Sid is not null && page is >= 0xD4 and <= 0xD7 && (address & 0x1F) < 0x19) return Sid.Peek(address & 0x1F);
         return Peek(address);
@@ -386,6 +422,7 @@ public sealed class C64Memory : IPagedBus, IVicMemory
         }
         if ((address & 0xF000) == 0xD000 && _mapD000 == Map.Io)
             return ReadIo(address, peek);
+        if (!peek) Lagging?.BeforeOpenBusRead();
         return LastBusValue;
     }
 
@@ -395,32 +432,47 @@ public sealed class C64Memory : IPagedBus, IVicMemory
         switch (address >> 8)
         {
             case 0xD0: case 0xD1: case 0xD2: case 0xD3:
-                v = Vic is null ? LastBusValue : (peek ? Vic.Peek(address & 0x3F) : Vic.Read(address & 0x3F));
+            {
+                int reg = address & 0x3F;
+                if (Lagging is { } machine && !peek)
+                {
+                    if (reg is 0x11 or 0x12) return machine.ReadRaster(reg);
+                    if (VicII.IsVolatileRegister(reg)) machine.BeforeVicAccess();
+                }
+                v = Vic is null ? LastBusValue : (peek ? Vic.Peek(reg) : Vic.Read(reg));
                 if (!peek) IoAccessed?.Invoke();
                 return v;
+            }
             case 0xD4: case 0xD5: case 0xD6: case 0xD7:
             {
                 int reg = address & 0x1F;
                 if (Sid is null) return LastBusValue;
                 if (reg < 0x19) return LastSidWrite; // write-only registers return the SID's internal bus latch
-                Lagging?.CatchUpSid();
+                if (!peek) Lagging?.BeforeSidAccess();
                 v = peek ? Sid.Peek(reg) : Sid.Read(reg);
                 if (!peek) IoAccessed?.Invoke();
                 return v;
             }
             case 0xD8: case 0xD9: case 0xDA: case 0xDB:
+                if (!peek) Lagging?.BeforeOpenBusRead();
                 return (byte)((LastBusValue & 0xF0) | (ColorRam[address & 0x3FF] & 0x0F));
             case 0xDC:
+                if (!peek) Lagging?.BeforeCiaAccess(false, address & 0x0F, false);
                 v = Cia1 is null ? LastBusValue : (peek ? Cia1.Peek(address & 0x0F) : Cia1.Read(address & 0x0F));
+                if (!peek) Lagging?.AfterCiaRead(address & 0x0F);
                 if (!peek) IoAccessed?.Invoke();
                 return v;
             case 0xDD:
+                if (!peek) Lagging?.BeforeCiaAccess(true, address & 0x0F, false);
                 v = Cia2 is null ? LastBusValue : (peek ? Cia2.Peek(address & 0x0F) : Cia2.Read(address & 0x0F));
+                if (!peek) Lagging?.AfterCiaRead(address & 0x0F);
                 if (!peek) IoAccessed?.Invoke();
                 return v;
             default: // $DE00-$DFFF: I/O 1 and I/O 2 on the expansion port
+                if (!peek) Lagging?.BeforeOpenBusRead();
                 if (_expansion is { } x)
                 {
+                    if (!peek) Lagging?.BeforeForeignAccess();
                     v = (peek ? x.PeekIo(address) : x.ReadIo(address)) ?? LastBusValue;
                     if (!peek) IoAccessed?.Invoke();
                     return v;
@@ -455,6 +507,16 @@ public sealed class C64Memory : IPagedBus, IVicMemory
     private void WriteSpecial(ushort address, byte value)
     {
         LastBusValue = value;
+        if (_guard != 0 && Lagging is { } machine && IsGuarded(address))
+        {
+            if (_wrAll[address >> 8] is { } ram)
+            {
+                machine.BeforeGuardedWrite(address);
+                ram[_wrBias[address >> 8] + address] = value;
+                return;
+            }
+            if (address >= 2 && address < 0x100) machine.BeforeGuardedWrite(address);
+        }
         if ((address >> 8) == 0)
         {
             if (address == 0)
@@ -483,18 +545,20 @@ public sealed class C64Memory : IPagedBus, IVicMemory
     {
         if (IoWriteObserver is { } observer)
         {
-            Lagging?.CatchUpAll();
+            Lagging?.BeforeForeignAccess();
             observer(address, value);
         }
         switch (address >> 8)
         {
             case 0xD0: case 0xD1: case 0xD2: case 0xD3:
+                Lagging?.BeforeVicAccess();
                 Vic?.Write(address & 0x3F, value);
+                Lagging?.AfterVicWrite(address & 0x3F);
                 IoAccessed?.Invoke();
                 return;
             case 0xD4: case 0xD5: case 0xD6: case 0xD7:
                 LastSidWrite = value;
-                Lagging?.CatchUpSid();
+                Lagging?.BeforeSidAccess();
                 Sid?.Write(address & 0x1F, value);
                 IoAccessed?.Invoke();
                 return;
@@ -502,14 +566,19 @@ public sealed class C64Memory : IPagedBus, IVicMemory
                 ColorRam[address & 0x3FF] = (byte)(value & 0x0F);
                 return;
             case 0xDC:
+                Lagging?.BeforeCiaAccess(false, address & 0x0F, true);
                 Cia1?.Write(address & 0x0F, value);
+                Lagging?.AfterCiaWrite(false, address & 0x0F);
                 IoAccessed?.Invoke();
                 return;
             case 0xDD:
+                Lagging?.BeforeCiaAccess(true, address & 0x0F, true);
                 Cia2?.Write(address & 0x0F, value);
+                Lagging?.AfterCiaWrite(true, address & 0x0F);
                 IoAccessed?.Invoke();
                 return;
             default: // $DE00-$DFFF: I/O 1 and I/O 2 on the expansion port
+                Lagging?.BeforeForeignAccess();
                 _expansion?.WriteIo(address, value);
                 IoAccessed?.Invoke();
                 return;
