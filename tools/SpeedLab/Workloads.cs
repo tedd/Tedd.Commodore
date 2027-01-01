@@ -1,0 +1,282 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Tedd.Commodore.Emulator.C128;
+using Tedd.Commodore.Emulator.C64;
+using Tedd.Commodore.Emulator.Drive;
+using Tedd.Commodore.Emulator.Machines;
+using Tedd.Commodore.Emulator.Tools;
+using Tedd.Commodore.Emulator.Video;
+
+namespace Tedd.Commodore.SpeedLab;
+
+/// <summary>A machine that is ready to run and the input that drives it, one call per frame.</summary>
+internal sealed class Workload
+{
+    public required string Id { get; init; }
+    /// <summary>Makes a machine and brings it to the start of the workload; null when files (ROMs, disk) are missing.</summary>
+    public required Func<CommodoreMachine?> Create { get; init; }
+    /// <summary>Input before each frame (keys, joystick); must be a function of the frame number only.</summary>
+    public Action<CommodoreMachine, int>? BeforeFrame { get; init; }
+    /// <summary>Frames that run before a measurement.</summary>
+    public int WarmupFrames { get; init; } = 100;
+    /// <summary>Frames of the bit-exactness check.</summary>
+    public int HashFrames { get; init; } = 600;
+    /// <summary>null when the state of the machine is correct, else the error.</summary>
+    public Func<CommodoreMachine, string?>? Check { get; init; }
+}
+
+internal static class Workloads
+{
+    // ROM and disk images are not in the repository: a folder "media" above the executable file, or the usual ROM folders.
+    private static readonly string? RomDirectory = FindUp("media") ?? RomSet.Locate();
+    private static readonly string? SampleDirectory = RomDirectory;
+
+    private static string? FindUp(string relative)
+    {
+        for (var dir = AppContext.BaseDirectory; dir is not null; dir = Path.GetDirectoryName(dir))
+        {
+            var path = Path.Combine(dir, relative);
+            if (Directory.Exists(path) || File.Exists(path)) return path;
+        }
+        return null;
+    }
+
+    public static RomSet EmptyRoms()
+    {
+        var kernal = new byte[RomSet.KernalSize];
+        kernal[0x1FFD] = 0xE0;                                   // reset vector $E000: JMP $E000
+        kernal[0] = 0x4C;
+        kernal[2] = 0xE0;
+        return new RomSet(new byte[RomSet.BasicSize], kernal, new byte[RomSet.CharSize], null, "", "empty");
+    }
+
+    public static AssemblyResult Assemble(string resource)
+    {
+        using var stream = typeof(Workloads).Assembly.GetManifestResourceStream(resource)!;
+        using var reader = new StreamReader(stream);
+        return Assembler.Assemble(reader.ReadToEnd());
+    }
+
+    /// <summary>A C64 with empty ROMs that runs a program of the harness from its first instruction.</summary>
+    private static C64 RomFree(AssemblyResult program, Action<C64>? setup = null)
+    {
+        var c64 = new C64(EmptyRoms());
+        setup?.Invoke(c64);
+        for (int i = 0; i < 100; i++) c64.Clock();
+        while (!c64.Cpu.AtInstructionBoundary) c64.Clock();
+        program.CopyTo(c64.Memory.Ram);
+        c64.Cpu.PC = program.Labels["start"];
+        return c64;
+    }
+
+    private static Workload SpeedTest(string id, byte mode, Action<C64>? setup = null, int hashFrames = 600) => new()
+    {
+        Id = id,
+        HashFrames = hashFrames,
+        Create = () =>
+        {
+            var program = Assemble("speedtest.asm");
+            var c64 = RomFree(program, setup);
+            c64.Memory.Ram[program.Labels["mode"]] = mode;
+            return c64;
+        },
+        Check = m =>
+        {
+            var program = Assemble("speedtest.asm");
+            if (m.Ram[program.Labels["errors"]] != 0) return "The in-machine check found a wrong result";
+            return m.Cpu.Jammed ? "CPU jammed" : null;
+        }
+    };
+
+    private static Workload Chaos(int seed, byte mask, Action<C64>? setup = null) => new()
+    {
+        Id = $"chaos-{mask:x2}-{seed}" + (setup is null ? "" : "-ntsc"),
+        HashFrames = 400,
+        Create = () =>
+        {
+            var program = Assemble("chaos.asm");
+            var c64 = RomFree(program, setup);
+            c64.Memory.Ram[program.Labels["seedlo"]] = (byte)(seed * 77 + 13);
+            c64.Memory.Ram[program.Labels["seedhi"]] = (byte)(seed * 151 + 5);
+            c64.Memory.Ram[program.Labels["regmsk"]] = mask;
+            return c64;
+        }
+    };
+
+    /// <summary>Random bytes as code: all opcodes, all addressing modes, writes everywhere. A jammed CPU starts again.</summary>
+    private static Workload RandomCode(int seed) => new()
+    {
+        Id = $"randomcode-{seed}",
+        HashFrames = 400,
+        Create = () =>
+        {
+            var c64 = RomFree(Assemble("chaos.asm"));
+            Refill(c64, seed);
+            return c64;
+        },
+        BeforeFrame = (m, frame) =>
+        {
+            var c64 = (C64)m;
+            if (frame % 4 == 3 || c64.Cpu.Jammed)
+                Refill(c64, seed * 1000 + frame);
+        }
+    };
+
+    private static void Refill(C64 c64, int seed)
+    {
+        var random = new Random(seed);
+        while (!c64.Cpu.AtInstructionBoundary && !c64.Cpu.Jammed) c64.Clock();
+        if (c64.Cpu.Jammed) c64.Reset();
+        for (int i = 0; i < 16; i++) c64.Clock();
+        while (!c64.Cpu.AtInstructionBoundary) c64.Clock();
+        random.NextBytes(c64.Memory.Ram.AsSpan(2));
+        // A jam ends the activity: replace the 12 JAM opcodes with common instructions.
+        for (int i = 2; i < 65536; i++)
+        {
+            byte b = c64.Memory.Ram[i];
+            if ((b & 0x1F) == 0x12 || b is 0x02 or 0x22 or 0x42 or 0x62)
+                c64.Memory.Ram[i] = (byte)(b ^ 0x07);
+        }
+        c64.Cpu.PC = (ushort)random.Next(0x0200, 0x8000);
+    }
+
+    private static C64? WithRoms(bool drive, string? disk = null)
+    {
+        if (RomDirectory is null || !Directory.Exists(RomDirectory)) return null;
+        var roms = RomSet.Load(RomDirectory);
+        var c64 = new C64(roms);
+        if (drive)
+        {
+            if (roms.Drive1541 is null) return null;
+            c64.AttachDrive();
+            if (disk is not null)
+            {
+                var path = Path.Combine(SampleDirectory!, disk);
+                if (!File.Exists(path)) return null;
+                c64.Drive!.InsertDisk(GcrDisk.FromD64(D64Image.Load(path)));
+            }
+        }
+        return c64;
+    }
+
+    /// <summary>Boots the ROMs, types the text and continues.</summary>
+    private static Workload Rom(string id, string? typed, string? disk, bool drive = true, int warmup = 400, int hashFrames = 1200,
+        Action<CommodoreMachine, int>? input = null) => new()
+    {
+        Id = id,
+        WarmupFrames = warmup,
+        HashFrames = hashFrames,
+        Create = () => WithRoms(drive, disk),
+        BeforeFrame = (m, frame) =>
+        {
+            if (frame == 150 && typed is not null) m.TypeText(typed);
+            input?.Invoke(m, frame);
+        }
+    };
+
+    private static Workload Prg(string id, string path, Action<CommodoreMachine, int> input) => new()
+    {
+        Id = id,
+        WarmupFrames = 300,
+        HashFrames = 1200,
+        Create = () =>
+        {
+            if (!File.Exists(path)) return null;
+            var data = File.ReadAllBytes(path);
+            var c64 = new C64(EmptyRoms());
+            for (int i = 0; i < 100; i++) c64.Clock();
+            while (!c64.Cpu.AtInstructionBoundary) c64.Clock();
+            int load = data[0] | data[1] << 8;
+            data.AsSpan(2).CopyTo(c64.Memory.Ram.AsSpan(load));
+            int sys = 0;                                          // BASIC line "SYS n"
+            for (int i = load + 5; c64.Memory.Ram[i] is >= 0x30 and <= 0x39; i++) sys = sys * 10 + c64.Memory.Ram[i] - 0x30;
+            c64.Cpu.PC = (ushort)sys;
+            return c64;
+        },
+        BeforeFrame = input
+    };
+
+    private static void Joystick(CommodoreMachine m, int frame)
+    {
+        int step = frame / 25;
+        var j = m.Joystick2;
+        j.Up = step % 5 is 1 or 2 or 3;
+        j.Left = step % 7 == 2;
+        j.Right = step % 7 == 5;
+        j.Fire = step % 6 == 4;
+        m.Keyboard.Set(C64Key.Space, step % 23 == 9);
+    }
+
+    private static void StartGame(CommodoreMachine m, int frame)
+    {
+        if (frame < 1200) return;
+        Joystick(m, frame);
+        m.Keyboard.Set(C64Key.H, frame % 160 is > 40 and < 50);
+        m.Keyboard.Set(C64Key.Return, frame % 160 is > 90 and < 100);
+    }
+
+    private static string KernalCity() =>
+        FindUp(Path.Combine("samples", "KernalCity", "build", "kernalcity.prg")) ?? Path.Combine(SampleDirectory ?? "", "kernalcity.prg");
+
+    private static Workload C128(string id, bool column80, string? typed) => new()
+    {
+        Id = id,
+        WarmupFrames = 300,
+        HashFrames = 500,
+        Create = () =>
+        {
+            if (RomDirectory is null || !C128RomSet.HasRoms(RomDirectory)) return null;
+            var c128 = new C128(C128RomSet.Load(RomDirectory));
+            c128.Display40Columns = !column80;
+            c128.Reset(hard: true);
+            return c128;
+        },
+        BeforeFrame = (m, frame) => { if (frame == 200 && typed is not null) m.TypeText(typed); }
+    };
+
+    private static void Ntsc(C64 c) => c.VideoStandard = VideoStandard.Ntsc;
+
+    private static void Fast(C64 c)
+    {
+        c.ClockScalingMode = ClockScalingMode.CpuOnly;
+        c.UseCustomFrequency = true;
+        c.CustomFrequencyMhz = 100;
+    }
+
+    /// <summary>The workloads of the measurements.</summary>
+    public static readonly Workload[] Bench =
+    [
+        SpeedTest("text", 1),
+        SpeedTest("game", 2),
+        SpeedTest("compute", 3),
+        SpeedTest("bitmap", 4),
+        Prg("kernalcity", KernalCity(), Joystick),
+        Rom("ready", null, null),
+        Rom("diskload", "LOAD\"$\",8\n", "Batman - The Movie (Europe).D64", warmup: 230, hashFrames: 900),
+        SpeedTest("game-100mhz", 2, Fast, 200),
+        C128("c128-40", false, "10 PRINT I;:I=I+1:GOTO 10\nRUN\n"),
+    ];
+
+    /// <summary>More workloads for the bit-exactness check.</summary>
+    public static readonly Workload[] Exact =
+    [
+        SpeedTest("all-phases", 0, null, 1500),
+        SpeedTest("game-ntsc", 2, Ntsc),
+        SpeedTest("bitmap-ntsc", 4, Ntsc),
+        Rom("batman", "LOAD\"*\",8,1\nRUN\n", "Batman - The Movie (Europe).D64", hashFrames: 4000, input: StartGame),
+        Rom("frogger93", "LOAD\"*\",8,1\nRUN\n", "Frogger '93 (Europe).D64", hashFrames: 4000, input: StartGame),
+        Rom("basic", "10 FOR I=1 TO 500:PRINT SIN(I);:POKE 53280,I AND 15:NEXT\n20 GOTO 10\nRUN\n", null, drive: false, hashFrames: 700),
+        C128("c128-80", true, "10 PRINT I;:I=I+1:GOTO 10\nRUN\n"),
+        .. Enumerable.Range(1, 6).Select(i => Chaos(i, 0x3F)),
+        .. Enumerable.Range(1, 3).Select(i => Chaos(i, 0x01)),
+        .. Enumerable.Range(1, 3).Select(i => Chaos(i, 0x31)),
+        .. Enumerable.Range(1, 2).Select(i => Chaos(i, 0x02)),
+        .. Enumerable.Range(1, 4).Select(i => Chaos(i, 0x2C)),
+        .. Enumerable.Range(1, 2).Select(i => Chaos(i, 0x3F, Ntsc)),
+        .. Enumerable.Range(1, 8).Select(RandomCode),
+    ];
+
+    public static IEnumerable<Workload> All => Bench.Concat(Exact);
+}

@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Benchmark and bit-exactness harness of the emulator core. See README.md.
+      EmulatorProject  the emulator project to measure (default: this checkout). Point it to another checkout to get
+                       a second build for a comparison.
+      DotNetLabBin     the folder with Tedd.DotNetLab.Harness.dll. Without it the DotNetLab entry point is left out and
+                       the commands "time" and "hash" still work.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>Tedd.Commodore.SpeedLab</RootNamespace>
+    <AssemblyName>SpeedLab</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <EmulatorProject Condition="'$(EmulatorProject)' == ''">$(MSBuildThisFileDirectory)..\..\src\Tedd.Commodore.Emulator\Tedd.Commodore.Emulator.csproj</EmulatorProject>
+    <DotNetLabBin Condition="'$(DotNetLabBin)' == ''">$(LOCALAPPDATA)\Tedd.DotNetLab\bin</DotNetLabBin>
+    <HasDotNetLab Condition="Exists('$(DotNetLabBin)\Tedd.DotNetLab.Harness.dll')">true</HasDotNetLab>
+    <DefineConstants Condition="'$(HasDotNetLab)' == 'true'">$(DefineConstants);DOTNETLAB</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(EmulatorProject)" />
+    <EmbeddedResource Include="..\..\samples\SpeedTest\speedtest.asm" LogicalName="speedtest.asm" />
+    <EmbeddedResource Include="chaos.asm" LogicalName="chaos.asm" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(HasDotNetLab)' == 'true'">
+    <Reference Include="Tedd.DotNetLab.Harness" HintPath="$(DotNetLabBin)\Tedd.DotNetLab.Harness.dll" />
+    <Reference Include="Tedd.DotNetLab.Contracts" HintPath="$(DotNetLabBin)\Tedd.DotNetLab.Contracts.dll" />
+    <Reference Include="Tedd.DotNetLab.Transport.Local" HintPath="$(DotNetLabBin)\Tedd.DotNetLab.Transport.Local.dll" />
+  </ItemGroup>
+
+</Project>

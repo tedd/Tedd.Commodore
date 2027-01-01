@@ -40,6 +40,8 @@
 
   <ItemGroup>
     <None Update="TestData\**" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\samples\SpeedTest\speedtest.asm" Link="TestData\speedtest.asm" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\tools\SpeedLab\chaos.asm" Link="TestData\chaos.asm" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
