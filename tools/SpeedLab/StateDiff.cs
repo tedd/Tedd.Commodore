@@ -25,6 +25,7 @@ internal sealed class StateDiff
         "CommodoreMachine._cpuLeads", "CommodoreMachine._allowBurst",
         "VicII._cellG", "VicII._cellV", "VicII._cellC", "VicII._foreground", "VicII._foregroundColumn", "VicII._foregroundEnd",
         "VicII._runs", "VicII._runCount",
+        "Drive1541._chipsAt", "Drive1541._horizon", "Drive1541._cpuOffset",
         "C64Memory._mapVersion", "C64Memory._guard", "C64Memory._guardBank",
     };
 

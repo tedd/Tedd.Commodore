@@ -411,6 +411,68 @@ public sealed class Via6522 : IClockable
         if (_cb2Pulse) { _cb2Pulse = false; SetCb2Out(true); }
     }
 
+    // ------------------------------------------------------------------------------------------------
+    // Many cycles at once (see Drive1541.Run)
+    // ------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// True when only the two timers move with the clock: no shift, no pulse on CA2 or CB2, no pulse counting.
+    /// </summary>
+    internal bool OnlyTimersRun =>
+        !_ca2Pulse && !_cb2Pulse && (_acr & 0x20) == 0 && (SrMode is 0 or 3 or 7 || SrMode != 4 && !_srActive);
+
+    /// <summary>True when an edge on CA1 can change another line: /IRQ, or CA2 in the handshake mode.</summary>
+    internal bool Ca1MovesLine => (_ier & IfrCa1) != 0 || ((_pcr >> 1) & 7) == 4;
+
+    /// <summary>
+    /// The number of next cycles in which <see cref="IrqLine"/> keeps its level when there is no access and no edge on
+    /// an input.
+    /// </summary>
+    internal int QuietCycles()
+    {
+        if (!OnlyTimersRun) return 0;
+        int quiet = int.MaxValue;
+        if (IrqLine) return quiet;
+        if ((_ier & IfrT1) != 0 && ((_acr & 0x40) != 0 || _t1Armed))
+            quiet = _t1LoadPending ? _t1Latch + 1 : _t1Counter;
+        if ((_ier & IfrT2) != 0 && _t2Armed)
+            quiet = Math.Min(quiet, _t2LoadPending ? _t2Counter + 1 : _t2Counter);
+        return quiet;
+    }
+
+    /// <summary>The same as <paramref name="cycles"/> calls of <see cref="Clock"/> while <see cref="OnlyTimersRun"/>.</summary>
+    internal void RunTimers(int cycles)
+    {
+        for (int n = cycles; n > 0; n--)
+        {
+            if (!_t1LoadPending)
+            {
+                if (n <= _t1Counter)
+                {
+                    _t1Counter -= (ushort)n;
+                    break;
+                }
+                n -= _t1Counter;
+                _t1Counter = 0;
+            }
+            ClockTimer1();      // a load or a time-out
+        }
+        for (int n = cycles; n > 0; n--)
+        {
+            if (!_t2LoadPending)
+            {
+                if (n <= _t2Counter)
+                {
+                    _t2Counter -= (ushort)n;
+                    break;
+                }
+                n -= _t2Counter;
+                _t2Counter = 0;
+            }
+            ClockTimer2();
+        }
+    }
+
     private void ClockTimer1()
     {
         if (_t1LoadPending)

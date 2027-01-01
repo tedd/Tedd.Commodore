@@ -110,6 +110,48 @@ public sealed class DiskUnit
         _density = (portB >> 5) & 3;
     }
 
+    /// <summary>The number of next cycles in which <see cref="ByteReady"/> certainly stays false.</summary>
+    internal int QuietCycles()
+    {
+        if (!MotorOn) return int.MaxValue;
+        int bits = WriteMode ? (_writeBitsLeft == 0 ? 8 : _writeBitsLeft) : 8 - _bitsInByte;
+        int ticks = bits * TicksPerBit[_density] - _tickAccumulator;
+        return Math.Max((ticks + TicksPerCpuCycle - 1) / TicksPerCpuCycle - 1, 0);
+    }
+
+    /// <summary>The same as <paramref name="cycles"/> calls of <see cref="Clock"/> in which no byte gets ready.</summary>
+    internal void Run(int cycles)
+    {
+        ByteReady = false;
+        if (!MotorOn) return;
+        int period = TicksPerBit[_density];
+        if (WriteMode || _tickAccumulator >= period)
+        {
+            for (; cycles > 0; cycles--) Clock();
+            return;
+        }
+        int ticks = _tickAccumulator + cycles * TicksPerCpuCycle;
+        int bits = ticks / period;
+        _tickAccumulator = ticks - bits * period;
+
+        var track = _disk?[_halfTrack];
+        int length = track?.BitLength ?? 0;
+        int shift = _shiftRegister, inByte = _bitsInByte, position = _bitPosition;
+        for (; bits > 0; bits--)
+        {
+            shift <<= 1;
+            if (length > 0)
+            {
+                shift |= track!.ReadBit(position);
+                if (++position >= length) position = 0;
+            }
+            inByte = (shift & 0x3FF) == 0x3FF ? 0 : inByte + 1;
+        }
+        _shiftRegister = shift & 0xFFFFF;
+        _bitsInByte = inByte;
+        _bitPosition = position;
+    }
+
     /// <summary>Advances the mechanics by one 1 MHz cycle.</summary>
     public void Clock()
     {

@@ -84,6 +84,7 @@ public abstract partial class CommodoreMachine
         _cpuLeads = !IsCpuFrequencyScaled;
         // The RAM can be changed between two frames without the CPU.
         Cpu.InvalidateCode();
+        Drive?.Cpu.InvalidateCode();
         Cpu.Lagging = _cpuLeads;
         SetLagging(true);
         UpdateWriteGuard(start);
@@ -202,7 +203,7 @@ public abstract partial class CommodoreMachine
         long total = _driveAccumulator + n * DriveClockInt;
         long clocks = total / _currentClockInt;
         _driveAccumulator = (int)(total - clocks * _currentClockInt);
-        for (; clocks > 0; clocks--) drive.Clock();
+        drive.Run(clocks);
     }
 
     /// <summary>

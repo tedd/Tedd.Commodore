@@ -107,6 +107,15 @@ public sealed class Drive1541
     /// <summary>Advances the drive by one 1 MHz cycle.</summary>
     public void Clock()
     {
+        ClockChips();
+        Cpu.Irq = Via1.IrqLine || Via2.IrqLine;
+        Cpu.Clock();
+        Cycles++;
+    }
+
+    /// <summary>The part of a cycle before the CPU: the disk and the VIAs.</summary>
+    private void ClockChips()
+    {
         Disk.Clock();
         if (Disk.ByteReady)
         {
@@ -124,8 +133,80 @@ public sealed class Drive1541
 
         Via1.Clock();
         Via2.Clock();
-        Cpu.Irq = Via1.IrqLine || Via2.IrqLine;
-        Cpu.Clock();
-        Cycles++;
     }
+
+    #region Many cycles at once
+
+    // As in CommodoreMachine.RunFrame: the CPU runs ahead and the chips follow. The CPU sees them through the IRQ line
+    // and the SO pin, of which the chips tell the first cycle in which they can change (the horizon), and through the
+    // VIA registers: before an access the chips run up to and including the cycle of the access.
+    private long _chipsAt, _horizon, _cpuOffset;
+
+    /// <summary>The same as <paramref name="cycles"/> calls of <see cref="Clock"/>. The bus lines must not change meanwhile.</summary>
+    internal void Run(long cycles)
+    {
+        long at = Cycles, end = at + cycles;
+        if (cycles >= 8 && Cpu.Monitor is null && Cpu.AccessTracker is null)
+        {
+            _chipsAt = _horizon = at;
+            _cpuOffset = at - (Cpu.Cycles + Cpu.StallCycles);
+            Cpu.Lagging = true;
+            Memory.Lagging = this;
+            while (at < end)
+            {
+                if (at + 1 >= _horizon) UpdateLines(at + 1);
+                at += Cpu.RunSteady(Math.Min(_horizon - 1, end) - at, allowBurst: true);
+            }
+            RunChips(end);
+            Memory.Lagging = null;
+            Cpu.Lagging = false;
+            Cycles = end;
+            return;
+        }
+        for (; at < end; at++) Clock();
+    }
+
+    /// <summary>Brings the IRQ line and the SO pin to their level in <paramref name="cycle"/> and finds the next horizon.</summary>
+    private void UpdateLines(long cycle)
+    {
+        RunChips(cycle);
+        Cpu.Irq = Via1.IrqLine || Via2.IrqLine;
+        int quiet = Math.Min(Via1.QuietCycles(), Via2.QuietCycles());
+        if (_soe || Via2.Ca1MovesLine) quiet = Math.Min(quiet, _byteReadyLine ? Disk.QuietCycles() : 0);
+        _horizon = cycle + 1 + quiet;
+    }
+
+    private void RunChips(long cycle)
+    {
+        int n = (int)(cycle - _chipsAt);
+        if (n <= 0) return;
+        _chipsAt = cycle;
+        while (n > 0)
+        {
+            int together = 0;
+            if (_byteReadyLine && Via1.OnlyTimersRun && Via2.OnlyTimersRun) together = Math.Min(n, Disk.QuietCycles());
+            if (together == 0)
+            {
+                ClockChips();
+                n--;
+                continue;
+            }
+            Disk.Run(together);
+            Via1.RunTimers(together);
+            Via2.RunTimers(together);
+            n -= together;
+        }
+    }
+
+    internal void BeforeViaAccess() => RunChips(Cpu.Cycles + Cpu.StallCycles + _cpuOffset);
+
+    internal void AfterViaAccess(bool second, int reg, bool write)
+    {
+        bool moves = write && (second || reg is >= Via6522.RegT1CL and not Via6522.RegOraNoHandshake);
+        if (!moves && Cpu.Irq == (Via1.IrqLine || Via2.IrqLine) && Via1.OnlyTimersRun && Via2.OnlyTimersRun) return;
+        _horizon = _chipsAt + 1;
+        Cpu.RequestBurstExit();
+    }
+
+    #endregion
 }

@@ -205,6 +205,93 @@ internal static class Workloads
         c64.Cpu.PC = (ushort)random.Next(0x0200, 0x8000);
     }
 
+    /// <summary>
+    /// The same for the drive: random code in its RAM and ROM with the VIAs as the favourite addresses, a disk with
+    /// random bits, and a C64 that works on the serial bus.
+    /// </summary>
+    private static Workload DriveCode(int seed) => new()
+    {
+        Id = $"drivecode-{seed}",
+        HashFrames = 300,
+        Create = () =>
+        {
+            var empty = EmptyRoms();
+            var c64 = new C64(new RomSet(empty.Basic, empty.Kernal, empty.Char, new byte[16384], "", "drive"));
+            c64.AttachDrive();
+            var random = new Random(seed);
+            var disk = new GcrDisk();
+            for (int track = 0; track < GcrDisk.HalfTrackCount; track++)
+            {
+                var bits = disk[track];
+                random.NextBytes(bits.Data);
+                for (int i = random.Next(200); i < bits.Data.Length - 5; i += random.Next(20, 400)) bits.Data.AsSpan(i, random.Next(1, 5)).Fill(0xFF);
+            }
+            c64.Drive!.InsertDisk(disk, writeProtected: seed % 4 == 0);
+            for (int i = 0; i < 100; i++) c64.Clock();
+            FillIoCode(c64, seed);
+            FillDriveCode(c64.Drive, seed);
+            return c64;
+        },
+        BeforeFrame = (m, frame) =>
+        {
+            if (frame % 5 == 4 || m.Cpu.Jammed) FillIoCode((C64)m, seed * 1000 + frame);
+            if (frame % 3 == 2 || m.Drive!.Cpu.Jammed) FillDriveCode(m.Drive!, seed * 1000 + frame);
+        }
+    };
+
+    private static void FillDriveCode(Drive1541 drive, int seed)
+    {
+        var random = new Random(seed);
+        while (!drive.Cpu.AtInstructionBoundary && !drive.Cpu.Jammed) drive.Cpu.Clock();
+        var ram = drive.Memory.Ram;
+        var rom = drive.Memory.Rom;
+        random.NextBytes(ram);
+        Fill(ram, 0x200);
+        Fill(rom, 0);
+        for (int i = 0x3FFA; i < 0x4000; i += 2) { rom[i] = (byte)random.Next(256); rom[i + 1] = (byte)random.Next(0xC0, 0xFF); }
+        if (drive.Cpu.Jammed || random.Next(3) == 0) drive.Reset();
+        else drive.Cpu.PC = (ushort)(random.Next(2) == 0 ? random.Next(0x200, 0x700) : random.Next(0xC000, 0xF000));
+
+        void Fill(byte[] memory, int start)
+        {
+            ReadOnlySpan<byte> highBytes = [0x18, 0x18, 0x18, 0x1C, 0x1C, 0x1C, 0x1C, 0x1F, 0x3C, 0x78, 0x00, 0x01, 0x03, 0x05, 0x07, 0x07, 0x17, 0x1B, 0x10, 0x24, 0x47, 0xC0, 0xFF];
+            for (int i = start; i < memory.Length - 24;)
+            {
+                int op = random.Next(256);
+                if ((op & 0x1F) == 0x12 || op is 0x02 or 0x22 or 0x42 or 0x62) continue;
+                if (op is 0x00 or 0x40 or 0x60 or 0x6C && random.Next(8) != 0) continue;
+                int kind = random.Next(60);
+                ReadOnlySpan<byte> body = kind switch
+                {
+                    0 => [0xA2, (byte)random.Next(1, 90), 0xBD, 0x00, (byte)random.Next(2, 8), 0x9D, (byte)random.Next(256), (byte)random.Next(3, 7), 0xCA, 0xD0, 0xF7],
+                    1 => [0x50, 0xFE, 0xB8, 0xAD, 0x01, 0x1C],                       // BVC *, CLV, LDA $1C01
+                    2 => [0xA9, 0xEE, 0x8D, 0x0C, 0x1C, 0xA9, 0x6F, 0x8D, 0x02, 0x1C, 0xA9, (byte)(0x04 | random.Next(4) << 5), 0x8D, 0x00, 0x1C], // motor on, SOE
+                    3 => [0xA9, (byte)random.Next(256), 0x8D, 0x0B, (byte)(random.Next(2) == 0 ? 0x18 : 0x1C)],   // ACR
+                    4 => [0xA9, (byte)(0x80 | random.Next(128)), 0x8D, 0x0E, (byte)(random.Next(2) == 0 ? 0x18 : 0x1C)],   // IER
+                    5 => [0xA9, (byte)random.Next(256), 0x8D, 0x0B, 0x1C, 0x8D, 0x05, 0x1C, 0x58],
+                    6 => [0xA9, 0x00, 0x8D, 0x0B, 0x1C, 0x8D, 0x0B, 0x18],           // only the timers run
+                    7 => [0xA0, (byte)random.Next(1, 60), 0x88, 0xD0, 0xFD],
+                    // CA2 in the handshake mode: LDA $1C01 ends the connection of byte ready to V, byte ready opens it
+                    8 => [0xA9, (byte)(0x08 | random.Next(2)), 0x8D, 0x0C, 0x1C, 0xB8, 0xAD, 0x01, 0x1C, 0xA0, (byte)random.Next(1, 40), 0x08, 0x68, 0x85, 0x40, 0x88, 0xD0, 0xF9],
+                    // A loop that changes its LDA # through a mirror of the RAM
+                    9 when start != 0 => [0xA2, (byte)random.Next(20, 90), 0xA9, 0x00, 0x8D, (byte)random.Next(256), 0x03, 0xEE, (byte)(i + 3), (byte)(0x20 + (i + 3 >> 8)), 0xCA, 0xD0, 0xF5],
+                    _ => default
+                };
+                if (body.Length > 0)
+                {
+                    body.CopyTo(memory.AsSpan(i));
+                    i += body.Length;
+                    continue;
+                }
+                bool three = (op & 0x0C) == 0x0C || (op & 0x1F) is 0x19 or 0x1B || op == 0x20;
+                memory[i++] = (byte)op;
+                if (!three) continue;
+                memory[i++] = (byte)random.Next(op is 0x20 or 0x4C ? 256 : 20);
+                memory[i++] = op is 0x20 or 0x4C ? (byte)(random.Next(2) == 0 ? random.Next(2, 7) : random.Next(0xC0, 0xFF)) : highBytes[random.Next(highBytes.Length)];
+            }
+        }
+    }
+
     private static C64? WithRoms(bool drive, string? disk = null)
     {
         if (RomDirectory is null || !Directory.Exists(RomDirectory)) return null;
@@ -341,6 +428,7 @@ internal static class Workloads
         .. Enumerable.Range(1, 8).Select(RandomCode),
         .. Enumerable.Range(1, 24).Select(i => IoCode(i)),
         .. Enumerable.Range(25, 4).Select(i => IoCode(i, Ntsc)),
+        .. Enumerable.Range(1, 16).Select(DriveCode),
     ];
 
     public static IEnumerable<Workload> All => Bench.Concat(Exact);
