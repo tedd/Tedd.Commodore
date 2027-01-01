@@ -92,6 +92,7 @@ public sealed class C64 : CommodoreMachine
     /// </summary>
     public override void Clock()
     {
+        ExpansionResetIfAsked();
         Vic.Clock();
         Cia1.Clock();
         Cia2.Clock();

@@ -4,6 +4,13 @@ using Tedd.Commodore.Emulator.Bus;
 
 namespace Tedd.Commodore.Emulator.Cpu;
 
+/// <summary>Something that must know when the CPU starts an NMI sequence (a freezer cartridge).</summary>
+public interface INmiWatcher
+{
+    /// <summary>The CPU is in the first cycle of an NMI sequence.</summary>
+    void NmiTaken();
+}
+
 /// <summary>
 /// Cycle-stepped NMOS 6502 core (also used for the 6510 in the C64 and the 6502 in the 1541 drive).
 ///
@@ -148,6 +155,9 @@ public sealed partial class Cpu6502
     /// <summary>True when the next <see cref="Clock"/> will fetch a new opcode (instruction boundary).</summary>
     public bool AtInstructionBoundary => _fetch;
 
+    /// <summary>Gets a call in the first cycle of each NMI sequence, before the pushes and the vector fetch.</summary>
+    public INmiWatcher? NmiWatcher;
+
     /// <summary>True if an IRQ or NMI sequence will start at the next instruction boundary.</summary>
     public bool InterruptPending => _irqTake || _nmiTake;
 
@@ -233,6 +243,7 @@ public sealed partial class Cpu6502
                 _nmiTake = false;
                 _irqTake = false;
                 _servicingNmi = true;
+                NmiWatcher?.NmiTaken();
                 Monitor?.OnInstruction(this, CpuMonitor.NmiEntry);
                 Read(PC);
                 _currentIdx = NmiSequence;

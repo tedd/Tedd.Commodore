@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using Tedd.Commodore.Emulator.C64;
 using Tedd.Commodore.Emulator.Coprocessor;
 
 namespace Tedd.Commodore.DevTools;
@@ -30,6 +31,7 @@ public sealed partial class DevToolsHost
                     .Number("ram_mb", "attach: RAM in MiB (a multiple of 1/16). Default 64.")
                     .Int("cores", "attach: number of cores. Default 2.")
                     .Bool("autostart", "attach: the processor starts at reset. Default true. With false the C64 starts it with bit 0 of $DE20.")
+                    .String("buttons", "attach: the buttons on the board, at most 8, as \"label:action\" separated by commas; the action is input (the firmware reads it; default), reset (wired to RESET of the C64) or nmi (wired to NMI of the C64). Example: \"Freeze:nmi, Reset:reset, Menu\". Press them with the cartridge tool.")
                     .Bool("reset", "attach, detach: reset the C64 afterwards. Default false.")
                     .Int("length", "mem_read: number of bytes (default 256). disassemble: number of instructions (default 16).")
                     .String("path", "mem_read: write the bytes to this file on the host and omit the dump.")
@@ -42,6 +44,60 @@ public sealed partial class DevToolsHost
                     .Number("max_ram_mb", "limits: new largest RAM in MiB.")
                     .Int("max_cores", "limits: new largest number of cores."),
             Coprocessor);
+
+        Add("cartridge",
+            "The device in the expansion port and its buttons. 'status' (default) names the device, its lines (EXROM, GAME, IRQ, NMI) and its buttons. 'press' presses a button and releases it after 'hold_cycles' system cycles: the freeze button of Action Replay, Final Cartridge I and III and Super Snapshot V5, the reset button of Action Replay and Final Cartridge III, or a button of a co-processor cartridge (they are named in its file). " +
+            "A freeze button asserts NMI; the cartridge takes control when the CPU starts the NMI sequence, thus run the machine afterwards. A reset button resets the machine at once. 'release' releases a held button; 'hold' presses without a release.",
+            Schema().Enum("action", "Default status.", new[] { "status", "press", "hold", "release" })
+                    .String("button", "press, hold, release: the name of the button from 'status' (for example freeze, reset).")
+                    .Int("hold_cycles", "press: system cycles until the release. Default 20000 (about one frame)."),
+            CartridgeTool);
+    }
+
+    private ToolResult CartridgeTool(ToolArgs args)
+    {
+        string action = args.Str("action") ?? "status";
+        var device = Machine.Expansion;
+        if (action == "status")
+        {
+            if (device is null) return ToolResult.FromText("The expansion port is empty.");
+            var sb = new StringBuilder();
+            sb.Append($"Expansion port: \"{device.Name}\" ({device.GetType().Name}");
+            if (device is BankedCartridge banked) sb.Append($", {banked.Hardware}, {banked.Banks} bank(s) of 8K, bank {banked.Bank} selected{(banked.RamSelected ? ", RAM at $8000" : "")}{(banked.FreezePending ? ", freeze pending" : "")}");
+            sb.Append($"). EXROM {(device.Exrom ? 1 : 0)} GAME {(device.Game ? 1 : 0)}; IRQ line {(device.Irq ? "asserted" : "released")}; NMI line {(device.Nmi ? "asserted" : "released")}.\n");
+            if (device.Buttons.Count == 0) sb.Append("Buttons: none.\n");
+            else sb.Append("Buttons: ").Append(string.Join(", ", device.Buttons.Select(b => $"{b.Id} (\"{b.Label}\", {b.Kind.ToString().ToLowerInvariant()})"))).Append(".\n");
+            return ToolResult.FromText(sb.ToString());
+        }
+        if (device is null) throw new ToolException("The expansion port is empty.");
+        string id = args.Str("button") ?? throw new ToolException("'button' is necessary. Use action=status for the names.");
+        var button = device.Buttons.FirstOrDefault(b => b.Id == id)
+            ?? throw new ToolException(device.Buttons.Count == 0
+                ? $"The device \"{device.Name}\" has no buttons."
+                : $"The device \"{device.Name}\" has no button '{id}'. Its buttons: {string.Join(", ", device.Buttons.Select(b => b.Id))}.");
+        switch (action)
+        {
+            case "press":
+                Machine.PressExpansionButton(id, args.Int("hold_cycles", 20000));
+                break;
+            case "hold":
+                Machine.SetExpansionButton(id, true);
+                break;
+            case "release":
+                Machine.SetExpansionButton(id, false);
+                return ToolResult.FromText($"Button '{id}' released.");
+            default:
+                throw new ToolException($"Unknown action '{action}'.");
+        }
+        Cpu.InvalidateCode();
+        if (button.Kind == ExpansionButtonKind.Reset)
+        {
+            Debugger.NotifyReset();
+            return ToolResult.FromText($"Button '{id}' pressed: the machine did a reset.");
+        }
+        return ToolResult.FromText(button.Kind == ExpansionButtonKind.Freeze
+            ? $"Button '{id}' pressed: the NMI line of the cartridge is asserted. Run the machine; the cartridge program starts when the CPU takes the NMI."
+            : $"Button '{id}' pressed.");
     }
 
     private CoprocessorCartridge? CoprocessorOrNull => Machine.Expansion as CoprocessorCartridge;
@@ -135,6 +191,11 @@ public sealed partial class DevToolsHost
             Cores = args.Int(prefix + "cores", 2),
             AutoStart = args.Bool(prefix + "autostart", true),
         };
+        if (args.Str(prefix + "buttons") is { } buttons)
+        {
+            try { spec.Buttons = CoprocessorButton.ParseList(buttons); }
+            catch (ArgumentException e) { throw new ToolException(e.Message); }
+        }
         if (firmware is not null)
         {
             spec.Firmware = firmware.Data;
@@ -146,7 +207,8 @@ public sealed partial class DevToolsHost
 
     private static string DescribeSpec(CoprocessorSpec spec) =>
         $"{spec.FrequencyHz / 1e6:0.###} MHz, {spec.RamBytes / 1048576.0:0.####} MiB RAM, {spec.Cores} core(s), firmware {spec.Firmware.Length:N0} byte(s) at ${spec.LoadAddress:X8}, entry ${spec.EntryAddress:X8}" +
-        (spec.C64Rom.Length > 0 ? $", C64 ROM {spec.C64Rom.Length / 1024}K" : ", no C64 ROM") + (spec.AutoStart ? "" : ", started by the C64");
+        (spec.C64Rom.Length > 0 ? $", C64 ROM {spec.C64Rom.Length / 1024}K" : ", no C64 ROM") + (spec.AutoStart ? "" : ", started by the C64") +
+        (spec.Buttons.Count > 0 ? $", buttons {string.Join(", ", spec.Buttons)}" : "");
 
     private ToolResult Coprocessor(ToolArgs args)
     {
@@ -361,6 +423,8 @@ public sealed partial class DevToolsHost
         long total = cp.Time * cp.Cores.Count;
         if (total > 0) sb.Append($"Load: {100.0 * (total - cp.IdleTicks) / total:0.##}% of the core time executed instructions.\n");
         sb.Append($"Signals: C64->processor {(cp.RequestPending ? "pending" : "none")}; processor->C64 {(cp.ResponsePending ? "pending" : "none")}; IRQ line {(cp.Irq ? "asserted" : "released")}; NMI line {(cp.Nmi ? "asserted" : "released")}; EXROM {(cp.Exrom ? 1 : 0)} GAME {(cp.Game ? 1 : 0)}.\n");
+        if (cp.Buttons.Count > 0)
+            sb.Append("Buttons: ").Append(string.Join(", ", cp.Buttons.Select((b, i) => $"{b.Id}{((cp.ButtonLevels >> i & 1) != 0 ? " (down)" : "")}{((cp.ButtonLatch >> i & 1) != 0 ? " (not acknowledged)" : "")}"))).Append(".\n");
         sb.Append("$DE00 (to processor):   ").Append(string.Join(' ', cp.ToProcessor.ToArray().Select(b => b.ToString("X2")))).Append('\n');
         sb.Append("$DE10 (from processor): ").Append(string.Join(' ', cp.ToComputer.ToArray().Select(b => b.ToString("X2")))).Append('\n');
         sb.Append("$DE20-$DE3F:            ");
@@ -386,6 +450,7 @@ public sealed partial class DevToolsHost
         "         bit 15 = 1 co-processor RAM (address = unit * 8192), 0 = cartridge ROM; bit 14 = 1 nothing on the bus\n" +
         "  $DE2C-$DE2E  address of the I/O 2 window in co-processor RAM, bits 8-31; $DE2F bit 0 enables the window\n" +
         "  $DE30  lines: bit 0 EXROM, bit 1 GAME (1 = high = not asserted)\n" +
+        "  $DE31  buttons: bit n = button n is down    $DE32  number of buttons\n" +
         "  $DE34-$DE37  clock of the processor in Hz    $DE38-$DE3B \"RV32\"    $DE3C interface version (1)\n" +
         "  $DE3D  cores    $DE3E/$DE3F  RAM in 64 KiB units\n" +
         "C64 side, I/O 2:\n" +

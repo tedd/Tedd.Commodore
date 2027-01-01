@@ -256,10 +256,10 @@ public class BankedCartridgeTests
     [Test]
     public void Unsupported_type_names_the_supported_types()
     {
-        var e = Assert.Throws<NotSupportedException>(() => CrtFile.CreateDevice(Crt((CartridgeHardware)3, 4)));
-        Assert.That(e!.Message, Does.Contain("type 3").And.Contain("19 (Magic Desk").And.Contain("32 (EasyFlash)"));
+        var e = Assert.Throws<NotSupportedException>(() => CrtFile.CreateDevice(Crt((CartridgeHardware)9, 4)));
+        Assert.That(e!.Message, Does.Contain("type 9").And.Contain("19 (Magic Desk").And.Contain("32 (EasyFlash)"));
         var session = new EmulatorSession(Roms(), attachDrive: false);
-        Assert.Throws<NotSupportedException>(() => session.AttachCartridge(Crt((CartridgeHardware)1, 4), "x"));
+        Assert.Throws<NotSupportedException>(() => session.AttachCartridge(Crt((CartridgeHardware)36, 4), "x"));
         Assert.That(session.Machine.Expansion, Is.Null);
     }
 

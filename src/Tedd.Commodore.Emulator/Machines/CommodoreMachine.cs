@@ -91,6 +91,9 @@ public abstract partial class CommodoreMachine
     private int _todAccumulator;
     private int _driveAccumulator;
     private ExpansionDevice? _clockedExpansion;
+    private bool _expansionReset;
+    private string? _heldButton;
+    private long _heldUntil;
     private readonly Queue<byte> _typeAhead = new();
     private Action? _injectWhenReady;
 
@@ -308,13 +311,72 @@ public abstract partial class CommodoreMachine
             }
         }
 
-        _clockedExpansion?.Clock(clockInt);
+        if (_heldButton is not null && Cycles >= _heldUntil) ReleaseHeldButton();
+        if (_clockedExpansion is { } device)
+        {
+            device.Clock(clockInt);
+            if (device.TakeResetRequest()) _expansionReset = true;
+        }
 
         Cycles++;
     }
 
     /// <summary>Tells the shared clock code which device is in the expansion port (only a clocked device costs time).</summary>
-    protected void ExpansionAttached(ExpansionDevice? device) => _clockedExpansion = device is { IsClocked: true } ? device : null;
+    protected void ExpansionAttached(ExpansionDevice? device)
+    {
+        _clockedExpansion = device is { IsClocked: true } ? device : null;
+        Cpu.NmiWatcher = device is { WatchesNmi: true } ? device : null;
+        _expansionReset = false;
+        _heldButton = null;
+    }
+
+    /// <summary>Does the reset that a clocked expansion port device asked for. Call it at the start of <see cref="Clock"/>.</summary>
+    protected void ExpansionResetIfAsked()
+    {
+        if (!_expansionReset) return;
+        _expansionReset = false;
+        Reset(hard: false);
+    }
+
+    /// <summary>
+    /// Presses or releases a button of the device in the expansion port (<see cref="ExpansionDevice.Buttons"/>).
+    /// A reset button resets the machine at once. Call it on the emulation thread. Throws
+    /// <see cref="InvalidOperationException"/> with an empty port and <see cref="ArgumentException"/> for an
+    /// unknown button.
+    /// </summary>
+    public void SetExpansionButton(string id, bool pressed)
+    {
+        var device = Expansion ?? throw new InvalidOperationException("There is nothing in the expansion port.");
+        device.SetButton(id, pressed);
+        if (device.TakeResetRequest()) Reset(hard: false);
+    }
+
+    /// <summary>
+    /// Presses a button of the device in the expansion port and releases it after <paramref name="holdCycles"/>
+    /// system cycles (default: about one frame), as a finger does. A button that is held from an earlier call is
+    /// released first.
+    /// </summary>
+    public void PressExpansionButton(string id, int holdCycles = 20000)
+    {
+        ReleaseHeldButton();
+        SetExpansionButton(id, true);
+        _heldButton = id;
+        _heldUntil = Cycles + Math.Max(1, holdCycles);
+    }
+
+    private void ReleaseHeldButton()
+    {
+        string? id = _heldButton;
+        _heldButton = null;
+        if (id is not null && Expansion is { } device && ButtonExists(device, id)) SetExpansionButton(id, false);
+    }
+
+    private static bool ButtonExists(ExpansionDevice device, string id)
+    {
+        foreach (var button in device.Buttons)
+            if (button.Id == id) return true;
+        return false;
+    }
 
     /// <summary>Runs until the VIC completes the current frame. Returns the number of cycles executed.</summary>
     public int RunFrame()

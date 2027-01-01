@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using Tedd.Commodore.Emulator.Cpu;
 
 namespace Tedd.Commodore.Emulator.C64;
 
@@ -22,12 +24,44 @@ namespace Tedd.Commodore.Emulator.C64;
 /// <see cref="Cartridge"/>) can be plugged into several machines at once.
 /// </para>
 /// </summary>
-public abstract class ExpansionDevice
+public enum ExpansionButtonKind
+{
+    /// <summary>A freeze button: the cartridge stops the program with an NMI and shows its own program.</summary>
+    Freeze,
+    /// <summary>A reset button: the cartridge pulls the RESET line of the computer.</summary>
+    Reset,
+    /// <summary>A button that the logic or the processor of the device reads.</summary>
+    Input,
+}
+
+/// <summary>A button on an expansion port device (see <see cref="ExpansionDevice.Buttons"/>).</summary>
+public sealed class ExpansionButton
+{
+    public ExpansionButton(string id, string label, ExpansionButtonKind kind)
+    {
+        Id = id ?? throw new ArgumentNullException(nameof(id));
+        Label = label ?? throw new ArgumentNullException(nameof(label));
+        Kind = kind;
+    }
+
+    /// <summary>The name for <see cref="ExpansionDevice.SetButton"/>: lower case, no spaces.</summary>
+    public string Id { get; }
+
+    /// <summary>The text for the user interface.</summary>
+    public string Label { get; }
+
+    public ExpansionButtonKind Kind { get; }
+
+    public override string ToString() => $"{Id} ({Label}, {Kind})";
+}
+
+public abstract class ExpansionDevice : INmiWatcher
 {
     /// <summary>Size of the ROML and ROMH windows.</summary>
     public const int WindowSize = 8192;
 
     private Action? _changed;
+    private bool _resetRequest;
 
     protected ExpansionDevice(string name)
     {
@@ -124,9 +158,9 @@ public abstract class ExpansionDevice
     public virtual void WriteIo(ushort address, byte value) { }
 
     /// <summary>
-    /// True for a device that must see each CPU read of the ROML window (<see cref="RomLRead"/>), as some bank
-    /// switching cartridges do. The computer then reads ROML through a slower path. The value must not change
-    /// after construction.
+    /// True for a device that must see each CPU access of the ROML window (<see cref="RomLRead"/>,
+    /// <see cref="RomLWrite"/>), as some bank switching cartridges and cartridges with RAM do. The computer then
+    /// accesses ROML through a slower path. The value must not change after construction.
     /// </summary>
     public virtual bool WatchesRomL => false;
 
@@ -135,6 +169,52 @@ public abstract class ExpansionDevice
     /// gets is already taken; a change of the windows or lines made here shows from the next access.
     /// </summary>
     public virtual void RomLRead(ushort address) { }
+
+    /// <summary>
+    /// A CPU write to $8000-$9FFF while the ROML window is mapped (only called when <see cref="WatchesRomL"/> is
+    /// true). The RAM of the computer under the window gets the value too. A device with RAM in the window stores
+    /// the value here.
+    /// </summary>
+    public virtual void RomLWrite(ushort address, byte value) { }
+
+    /// <summary>
+    /// True for a device that must know when the CPU starts an NMI sequence (<see cref="NmiTaken"/>). The value
+    /// must not change after construction.
+    /// </summary>
+    public virtual bool WatchesNmi => false;
+
+    /// <summary>
+    /// The CPU is in the first cycle of an NMI sequence (the pushes and the vector fetch follow).
+    /// A freezer cartridge changes the memory configuration here, thus the CPU reads the NMI vector from the
+    /// cartridge. The hardware finds this moment from the bus signals.
+    /// </summary>
+    public virtual void NmiTaken() { }
+
+    /// <summary>The buttons and switches on the device. The default is none.</summary>
+    public virtual IReadOnlyList<ExpansionButton> Buttons => Array.Empty<ExpansionButton>();
+
+    /// <summary>
+    /// Presses (<paramref name="pressed"/> true) or releases a button. Call it on the emulation thread, and through
+    /// the machine (<c>SetExpansionButton</c>), which also does a reset that the button asks for. Throws
+    /// <see cref="ArgumentException"/> for an unknown <paramref name="id"/>.
+    /// </summary>
+    public virtual void SetButton(string id, bool pressed) =>
+        throw new ArgumentException($"The device '{Name}' has no button '{id}'.", nameof(id));
+
+    /// <summary>
+    /// Pulls the RESET line of the computer for a moment: the machine does a reset (not a power cycle) before its
+    /// next cycle, which also calls <see cref="Reset"/> of this device. A device that is not clocked can only do
+    /// this in <see cref="SetButton"/>.
+    /// </summary>
+    protected void PulseReset() => _resetRequest = true;
+
+    /// <summary>True one time after <see cref="PulseReset"/>.</summary>
+    internal bool TakeResetRequest()
+    {
+        bool request = _resetRequest;
+        _resetRequest = false;
+        return request;
+    }
 
     /// <summary>
     /// True for a device with its own clock, such as a processor: the machine then calls <see cref="Clock"/> once in

@@ -10,7 +10,7 @@ public enum JoystickInput { Up, Down, Left, Right, Fire }
 /// Host-level commands that can be bound to keys. <see cref="ToggleColumns"/> (the C128's 40/80 DISPLAY key) and
 /// <see cref="CapsLock"/> are applied by the session itself and then reported to the host.
 /// </summary>
-public enum SystemCommand { Restore, Reset, HardReset, Pause, Warp, Screenshot, MemoryViewer, SpriteViewer, ToggleColumns, CapsLock }
+public enum SystemCommand { Restore, Reset, HardReset, Pause, Warp, Screenshot, MemoryViewer, SpriteViewer, ToggleColumns, CapsLock, CartridgeFreeze, CartridgeReset }
 
 public enum InputActionKind { Key, Joystick, System }
 
@@ -65,6 +65,8 @@ public readonly struct InputAction : IEquatable<InputAction>
             SystemCommand.HardReset => "Hard reset",
             SystemCommand.ToggleColumns => "40/80 DISPLAY key (C128)",
             SystemCommand.CapsLock => "CAPS LOCK key (C128)",
+            SystemCommand.CartridgeFreeze => "Cartridge freeze button",
+            SystemCommand.CartridgeReset => "Cartridge reset button",
             _ => Command.ToString(),
         },
     };

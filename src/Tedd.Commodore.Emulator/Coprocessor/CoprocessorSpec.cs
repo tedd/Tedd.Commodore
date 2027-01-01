@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Text;
 
 namespace Tedd.Commodore.Emulator.Coprocessor;
 
@@ -26,6 +28,68 @@ public sealed class CoprocessorLimits
     public int MaxCores { get; }
 
     public override string ToString() => $"{MaxFrequencyHz / 1e6:0.###} MHz, {MaxRamBytes / 1048576.0:0.###} MiB, {MaxCores} core(s)";
+}
+
+/// <summary>What a button of a co-processor cartridge is wired to.</summary>
+public enum CoprocessorButtonAction
+{
+    /// <summary>An input of the processor only: the firmware reads it and decides.</summary>
+    Input = 0,
+    /// <summary>Wired to the RESET line of the computer. The firmware sees it too.</summary>
+    Reset = 1,
+    /// <summary>Wired to the NMI line of the computer (low while pressed). The firmware sees it too.</summary>
+    Nmi = 2,
+}
+
+/// <summary>A button on the board of a co-processor cartridge.</summary>
+public sealed class CoprocessorButton
+{
+    public CoprocessorButton(string label, CoprocessorButtonAction action = CoprocessorButtonAction.Input)
+    {
+        Label = label ?? throw new ArgumentNullException(nameof(label));
+        Action = action;
+    }
+
+    /// <summary>The text on the board and in the user interface: 1 to 16 printable ASCII characters.</summary>
+    public string Label { get; }
+
+    public CoprocessorButtonAction Action { get; }
+
+    /// <summary>The name for tools: the label in lower case, with '_' for each character that is not a letter or a digit.</summary>
+    public string Id
+    {
+        get
+        {
+            var sb = new StringBuilder(Label.Length);
+            foreach (char c in Label.Trim().ToLowerInvariant())
+                sb.Append(c is >= 'a' and <= 'z' or >= '0' and <= '9' ? c : '_');
+            return sb.ToString();
+        }
+    }
+
+    /// <summary>Reads a list such as "Freeze:nmi, Reset:reset, Menu" (the action is input, reset or nmi; default input).</summary>
+    public static List<CoprocessorButton> ParseList(string text)
+    {
+        var list = new List<CoprocessorButton>();
+        foreach (string part in (text ?? "").Split(','))
+        {
+            string item = part.Trim();
+            if (item.Length == 0) continue;
+            int colon = item.LastIndexOf(':');
+            string label = colon < 0 ? item : item.Substring(0, colon).Trim();
+            string action = colon < 0 ? "input" : item.Substring(colon + 1).Trim().ToLowerInvariant();
+            list.Add(new CoprocessorButton(label, action switch
+            {
+                "input" => CoprocessorButtonAction.Input,
+                "reset" => CoprocessorButtonAction.Reset,
+                "nmi" => CoprocessorButtonAction.Nmi,
+                _ => throw new ArgumentException($"Button action '{action}' is not known; use input, reset or nmi."),
+            }));
+        }
+        return list;
+    }
+
+    public override string ToString() => $"{Label}:{Action.ToString().ToLowerInvariant()}";
 }
 
 /// <summary>
@@ -63,6 +127,12 @@ public sealed class CoprocessorSpec
     /// <summary>Level of the GAME line after a reset (true = high, not asserted).</summary>
     public bool Game { get; set; } = true;
 
+    /// <summary>The buttons on the board (0 to <see cref="MaxButtons"/>). Button n is bit n of the button registers.</summary>
+    public List<CoprocessorButton> Buttons { get; set; } = new();
+
+    /// <summary>The largest number of buttons.</summary>
+    public const int MaxButtons = 8;
+
     /// <summary>Throws <see cref="ArgumentException"/> when the configuration is not possible or exceeds <paramref name="limits"/>.</summary>
     public void Validate(CoprocessorLimits? limits = null)
     {
@@ -79,9 +149,27 @@ public sealed class CoprocessorSpec
             throw new ArgumentException($"The entry address ${EntryAddress:X8} is not a multiple of 4 inside the RAM.");
         if (C64Rom.Length % 8192 != 0 || C64Rom.Length > 64 * 8192)
             throw new ArgumentException($"The C64 ROM has {C64Rom.Length:N0} bytes; a multiple of 8,192 up to 524,288 is possible.");
+        if (Buttons.Count > MaxButtons)
+            throw new ArgumentException($"The cartridge has {Buttons.Count} buttons; at most {MaxButtons} are possible.");
+        var ids = new HashSet<string>();
+        foreach (var button in Buttons)
+        {
+            if (button.Label.Length < 1 || button.Label.Length > 16)
+                throw new ArgumentException($"The button label '{button.Label}' must have 1 to 16 characters.");
+            foreach (char c in button.Label)
+                if (c < 0x20 || c > 0x7E || c == ',' || c == ':')
+                    throw new ArgumentException($"The button label '{button.Label}' must be printable ASCII without ',' and ':'.");
+            if (!ids.Add(button.Id))
+                throw new ArgumentException($"Two buttons have the name '{button.Id}'.");
+        }
     }
 
-    public CoprocessorSpec Clone() => (CoprocessorSpec)MemberwiseClone();
+    public CoprocessorSpec Clone()
+    {
+        var copy = (CoprocessorSpec)MemberwiseClone();
+        copy.Buttons = new List<CoprocessorButton>(Buttons);
+        return copy;
+    }
 }
 
 /// <summary>A program for the co-processor: bytes, where they go and where execution starts.</summary>

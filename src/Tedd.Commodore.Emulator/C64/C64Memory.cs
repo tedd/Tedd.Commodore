@@ -287,7 +287,9 @@ public sealed class C64Memory : IPagedBus, IVicMemory, IVicSpans
                 break;
             default: SetReadRange(0x80, 0x20, null, 0); break;
         }
-        SetWriteRange(0x80, 0x20, Ram, 0x8000);
+        // A device that watches ROML also gets the writes (RAM in the window): no direct pages.
+        if (_map8000 == Map.RomL && _expansion is { WatchesRomL: true }) SetWriteRange(0x80, 0x20, null, 0);
+        else SetWriteRange(0x80, 0x20, Ram, 0x8000);
 
         // $A000-$BFFF
         switch (_mapA000)
@@ -554,6 +556,13 @@ public sealed class C64Memory : IPagedBus, IVicMemory, IVicSpans
         }
         if ((address & 0xF000) == 0xD000 && _mapD000 == Map.Io)
             WriteIo(address, value);
+        else if ((address & 0xE000) == 0x8000 && _map8000 == Map.RomL && _expansion is { WatchesRomL: true } device)
+        {
+            // The RAM under ROML gets the value, and the device (see RebuildPageTables).
+            Ram[address] = value;
+            Lagging?.BeforeForeignAccess();
+            device.RomLWrite(address, value);
+        }
     }
 
     private void WriteIo(ushort address, byte value)

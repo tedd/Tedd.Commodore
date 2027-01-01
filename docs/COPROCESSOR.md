@@ -56,6 +56,8 @@ co-processor with its RAM.
 | `$DE2C-$DE2E` | address of the I/O 2 window, bits 8-31 | the same |
 | `$DE2F` | bit 0: I/O 2 window enabled | the same |
 | `$DE30` | lines: bit 0 EXROM, bit 1 GAME (1 = high = not asserted) | the same |
+| `$DE31` | buttons: bit n = button n is down | - |
+| `$DE32` | number of buttons | - |
 | `$DE34-$DE37` | clock of the processor in Hz | - |
 | `$DE38-$DE3B` | the text `RV32` | - |
 | `$DE3C` | version of this interface (1) | - |
@@ -102,6 +104,8 @@ RAM is at `0x00000000`. The registers are at `0xF0000000`, 32 bit, little endian
 | `0xF0000064` | RAM in bytes | - |
 | `0xF0000068` | number of cores | - |
 | `0xF000006C` | system clock of the C64 in Hz (985,248 PAL, 1,022,727 NTSC) | - |
+| `0xF0000070` | buttons: bits 0-7 = down now, bits 8-15 = went down and not acknowledged (each such bit is also the external interrupt), bits 16-23 = number of buttons | 1 bits in 0-7 acknowledge those buttons |
+| `0xF0000074` | - | bit 0 = 1: pull the RESET line of the computer (this also resets the cartridge) |
 | `0xF0000080 + 4n` | state of core n: 0 stopped, 1 running, 2 waiting, 3 fault | an address: start core n there if it does not run (`a0` = n, `sp` = 0) |
 
 Start of the processor (reset of the computer, or RUN from 0 to 1): the firmware is copied to its load address, core
@@ -112,6 +116,27 @@ Interrupts are the standard machine mode ones: `mstatus.MIE`, `mie`, `mip`, `mtv
 `mcause`, `mret`. `wfi` continues when an interrupt that is enabled in `mie` is pending, also with `mstatus.MIE` = 0;
 a program can thus wait for work without a trap handler. An exception when `mtvec` was never written stops the core
 with a fault, which the `coprocessor` tool shows with cause and address; `ebreak` is a simple "halt" in a test.
+
+## Buttons
+
+The board can have up to 8 buttons. The cartridge file names them (packet `BTNS`, see `CoprocessorCrt`), thus a
+front end shows the buttons of the cartridge that is loaded. Each button has a label and one of three wirings:
+
+| Action | Wiring |
+|---|---|
+| `input` | An input of the processor only. The firmware decides what it does. |
+| `reset` | The RESET line of the computer: a press resets the computer and the cartridge. |
+| `nmi` | The NMI line of the computer: low while the button is down. The ROM of the cartridge needs the NMI handler. |
+
+The firmware sees each button in `0xF0000070`, also the `reset` and `nmi` ones: a press sets the "not acknowledged"
+bit and the external interrupt until the firmware writes the bit back. Firmware that waits in `wfi` for the signal
+of the C64 must acknowledge the buttons too. The C64 reads the levels at `$DE31`. A freezer can thus be made in
+two ways: an `nmi` button and a handler in the cartridge ROM, or an `input` button and firmware that prepares a
+RAM window, sets the lines and signals the C64 with NMI enabled.
+
+Make them with `rv_buttons` of `file_create` or `buttons` of `coprocessor attach` (`"Freeze:nmi, Reset:reset, Menu"`),
+or `CoprocessorSpec.Buttons` in .NET. Press them with the `cartridge` tool, the Machine menu of the WPF front end or
+the buttons on the web page. The name of a button for the tools is its label in lower case.
 
 ## Write firmware
 

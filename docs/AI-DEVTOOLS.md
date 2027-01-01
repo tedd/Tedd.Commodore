@@ -148,6 +148,7 @@ a write to `$D000-$DFFF` reaches the I/O chips when I/O is banked in. `ram` is t
 | `pause`, `resume`, `wait_for_stop` | Freeze and continue a live machine. |
 | `file_create` | Write a PRG, a D64 disk image, a T64 tape container or a CRT cartridge image from assembly source, a memory range, hex bytes or a file; optional BASIC `SYS` line; optionally attach it. |
 | `coprocessor` | The cartridge co-processor, a RISC-V microcontroller (RV32IMA, default 240 MHz, 64 MiB, 2 cores) that runs locked to the C64 clock: `attach` with firmware from RISC-V assembly, a binary or an ELF file; `status`; `mem_read`, `mem_write`, `assemble`, `disassemble` on its RAM; `set`, `step`, `start`, `stop`, `console`, `map`, `limits`. See [COPROCESSOR.md](COPROCESSOR.md). |
+| `cartridge` | The device in the expansion port: `status` names it with its lines and buttons; `press` (`button`, `hold_cycles`), `hold` and `release` operate a button: the freeze and reset buttons of Action Replay, Final Cartridge I / III and Super Snapshot V5, or the buttons that a co-processor cartridge file names. A freeze button asserts NMI, thus run the machine afterwards. |
 | `state` | Machine snapshots (save states): `save` the complete machine under a name and/or to a file, `load` it again, `list`, `drop`. |
 | `call` | Call a subroutine as JSR does, run to its RTS, report exact cycles and returned registers. |
 | `measure` | Count cycles between two addresses as the program reaches them; many passes give minimum, maximum, average. |
@@ -290,9 +291,10 @@ A headless machine makes no sound; use a front-end to hear it.
   bank switching in 8K banks (`magicdesk`, `ocean`, `c64gs`; the content is bank 0, each `.prg` of `files` one more
   bank) and, with the `rv_` arguments, co-processor cartridges (a private hardware type that only this emulator
   reads).
-* `machine_load` reads standard `.crt` files of these hardware types: normal (0), Simons' BASIC (4), Ocean (5), Fun Play / Power Play (7), Super Games (8), Epyx FastLoad (10), Rex Utility (12), Final Cartridge I (13), C64 Game System / System 3 (15), Warp Speed (16), Dinamic (17), Zaxxon (18), Magic Desk / Domark / HES Australia (19), Comal-80 (21), EasyFlash (32), RGCD (57), GMod2 (60) and Magic Desk 16K (85).
-  Flash memory is read-only, GMod2 has no EEPROM, and cartridges with a freeze button (Action Replay, Final
-  Cartridge III) are refused with a message that lists the supported types. The T64 format is a tape
+* `machine_load` reads standard `.crt` files of these hardware types: normal (0), Action Replay (1), Final Cartridge III (3), Simons' BASIC (4), Ocean (5), Fun Play / Power Play (7), Super Games (8), Epyx FastLoad (10), Rex Utility (12), Final Cartridge I (13, with its freeze button), C64 Game System / System 3 (15), Warp Speed (16), Dinamic (17), Zaxxon (18), Magic Desk / Domark / HES Australia (19), Super Snapshot V5 (20), Comal-80 (21), EasyFlash (32), RGCD (57), GMod2 (60) and Magic Desk 16K (85).
+  Flash memory is read-only and GMod2 has no EEPROM. The freeze and reset buttons are in the `cartridge` tool.
+  Other freezer cartridges (Atomic Power, Retro Replay and similar) and other types are refused with a message
+  that lists the supported types. The T64 format is a tape
   container, not the tape signal: the emulator has no datasette and no `.tap` support.
 * `path` arguments name files on the computer where the tool server runs.
 * The trace ring holds 65536 instructions by default; set `capacity` when you need more.

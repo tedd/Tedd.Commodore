@@ -36,6 +36,8 @@ follows, then read the guide.
 - Sound and video: `io_trace` (cycle-stamped SID / VIC-II / CIA register writes), `sprite_get`, `sprite_set`,
   `charset_get`, `charset_set`, `chip_set`.
 - Input: `type_text`, `key`, `joystick`, `machine_load` (.prg, .d64, .crt: normal cartridges and the common bank switching types such as Ocean, Magic Desk, EasyFlash).
+- Cartridge buttons: `cartridge` (status, press, hold, release): freeze and reset of Action Replay, Final Cartridge I / III,
+  Super Snapshot V5; the buttons of a co-processor cartridge (`rv_buttons` of `file_create`, `buttons` of `coprocessor attach`).
 - Save states: `state` (save, load, list, drop; in memory or as a file).
 - Make media: `file_create` writes `.prg`, `.d64`, `.t64` and `.crt` (8K / 16K cartridge, or banks with `hardware`: magicdesk, ocean, c64gs) from source, memory or bytes.
 - Cartridge co-processor: `coprocessor` (a RISC-V RV32IMA microcontroller on a cartridge, default 240 MHz, 64 MiB,

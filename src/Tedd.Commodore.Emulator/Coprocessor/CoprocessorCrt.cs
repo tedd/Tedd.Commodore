@@ -15,7 +15,13 @@ namespace Tedd.Commodore.Emulator.Coprocessor;
 /// 12  frequency in Hz  16  RAM in bytes         20  cores (16 bit)    22 reserved
 /// 24  load address     28  entry address        32  firmware length   36 firmware
 /// </code>
-/// Other emulators refuse the file because they do not know the hardware type.
+/// An optional packet "BTNS" names the buttons on the board:
+/// <code>
+///  0  "BTNS"            4  packet length         8  version (1)       10 number of buttons
+/// 12  for each button 20 bytes: the action (0 input, 1 RESET of the computer, 2 NMI of the computer),
+///     3 reserved bytes, the label (16 bytes ASCII, filled with zero)
+/// </code>
+/// A reader skips a packet with a tag that it does not know. Other emulators refuse the file because they do not know the hardware type.
 /// </summary>
 public static class CoprocessorCrt
 {
@@ -68,6 +74,20 @@ public static class CoprocessorCrt
         BE32(rv, 32, (uint)spec.Firmware.Length);
         stream.Write(rv, 0, rv.Length);
         stream.Write(spec.Firmware, 0, spec.Firmware.Length);
+        if (spec.Buttons.Count > 0)
+        {
+            var b = new byte[12 + 20 * spec.Buttons.Count];
+            Encoding.ASCII.GetBytes("BTNS").CopyTo(b, 0);
+            BE32(b, 4, (uint)b.Length);
+            b[9] = 1;
+            b[11] = (byte)spec.Buttons.Count;
+            for (int i = 0; i < spec.Buttons.Count; i++)
+            {
+                b[12 + 20 * i] = (byte)spec.Buttons[i].Action;
+                Encoding.ASCII.GetBytes(spec.Buttons[i].Label).CopyTo(b, 16 + 20 * i);
+            }
+            stream.Write(b, 0, b.Length);
+        }
         return stream.ToArray();
     }
 
@@ -111,6 +131,22 @@ public static class CoprocessorCrt
                 spec.Firmware = new byte[firmware];
                 Array.Copy(data, p + 36, spec.Firmware, 0, (int)firmware);
                 found = true;
+            }
+            else if (tag == "BTNS")
+            {
+                if (length < 12) throw new InvalidDataException("The BTNS packet is too short.");
+                int version = (data[p + 8] << 8) | data[p + 9];
+                if (version != 1) throw new NotSupportedException($"Button packet format {version} is not supported.");
+                int count = (data[p + 10] << 8) | data[p + 11];
+                if (count > CoprocessorSpec.MaxButtons || 12 + 20 * count > length) throw new InvalidDataException("The BTNS packet is damaged.");
+                spec.Buttons.Clear();
+                for (int i = 0; i < count; i++)
+                {
+                    int action = data[p + 12 + 20 * i];
+                    if (action > 2) throw new NotSupportedException($"Button action {action} is not supported.");
+                    string label = Encoding.ASCII.GetString(data, p + 16 + 20 * i, 16).TrimEnd('\0', ' ');
+                    spec.Buttons.Add(new CoprocessorButton(label, (CoprocessorButtonAction)action));
+                }
             }
             pos += length;
         }

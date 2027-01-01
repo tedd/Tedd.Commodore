@@ -842,6 +842,32 @@ public partial class MainWindow : Window
     private void Exit_Click(object sender, RoutedEventArgs e) => Close();
 
     private void Reset_Click(object sender, RoutedEventArgs e) => DoReset(hard: false);
+
+    // The buttons of the cartridge that is in the port now.
+    private void MachineMenu_SubmenuOpened(object sender, RoutedEventArgs e)
+    {
+        if (!ReferenceEquals(e.OriginalSource, sender)) return;
+        CartridgeButtonsMenu.Items.Clear();
+        var buttons = _session?.CartridgeButtons;
+        CartridgeButtonsMenu.IsEnabled = buttons is { Count: > 0 };
+        if (buttons is null) return;
+        foreach (var button in buttons)
+        {
+            string id = button.Id;
+            var item = new MenuItem { Header = button.Label.Replace("_", "__") };
+            item.Click += (_, _) =>
+            {
+                if (_session is null || _runner is null) return;
+                var session = _session;
+                _runner.Invoke(() =>
+                {
+                    try { session.PressCartridgeButton(id); }
+                    catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { }   // the cartridge changed
+                });
+            };
+            CartridgeButtonsMenu.Items.Add(item);
+        }
+    }
     private void HardReset_Click(object sender, RoutedEventArgs e) => DoReset(hard: true);
 
     private void Pause_Click(object sender, RoutedEventArgs e) => SetPaused(PauseMenu.IsChecked);

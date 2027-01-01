@@ -23,7 +23,7 @@
                 <Separator />
                 <MenuItem Header="E_xit" Click="Exit_Click" />
             </MenuItem>
-            <MenuItem Header="_Machine">
+            <MenuItem Header="_Machine" SubmenuOpened="MachineMenu_SubmenuOpened">
                 <MenuItem x:Name="C64Menu" Header="Commodore _64" IsCheckable="True" Click="SelectC64_Click"
                           ToolTip="Restart as a Commodore 64 (needs the C64 ROMs)" />
                 <MenuItem x:Name="C128Menu" Header="Commodore _128" IsCheckable="True" Click="SelectC128_Click"
@@ -31,6 +31,8 @@
                 <Separator />
                 <MenuItem x:Name="ResetMenu" Header="_Reset" Click="Reset_Click" InputGestureText="F11" />
                 <MenuItem x:Name="HardResetMenu" Header="_Hard Reset (power cycle)" Click="HardReset_Click" />
+                <MenuItem x:Name="CartridgeButtonsMenu" Header="Cartridge _Buttons" IsEnabled="False"
+                          ToolTip="The buttons on the cartridge (freeze, reset); a cartridge without buttons has none" />
                 <Separator />
                 <MenuItem x:Name="PalMenu" Header="_PAL (0.985248 MHz, 50 Hz)" IsCheckable="True" IsChecked="True" Click="SelectPal_Click" />
                 <MenuItem x:Name="NtscMenu" Header="_NTSC (1.022727 MHz, 60 Hz)" IsCheckable="True" Click="SelectNtsc_Click" />

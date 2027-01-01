@@ -8,6 +8,8 @@ namespace Tedd.Commodore.Emulator.C64;
 /// <summary>The .CRT hardware types that <see cref="BankedCartridge"/> emulates (the numbers of the VICE format).</summary>
 public enum CartridgeHardware
 {
+    ActionReplay = 1,
+    FinalCartridge3 = 3,
     SimonsBasic = 4,
     Ocean = 5,
     FunPlay = 7,
@@ -20,6 +22,7 @@ public enum CartridgeHardware
     Dinamic = 17,
     Zaxxon = 18,
     MagicDesk = 19,
+    SuperSnapshot5 = 20,
     Comal80 = 21,
     EasyFlash = 32,
     Rgcd = 57,
@@ -33,8 +36,15 @@ public enum CartridgeHardware
 /// (<see cref="CrtFile.CreateDevice(byte[], string)"/>); the hardware type of the file selects the logic. The
 /// register rules are those of the VICE documentation of the .CRT format.
 /// <para>
-/// Not emulated: writes to flash memory (EasyFlash, GMod2: the ROM is read-only), the serial EEPROM of GMod2, and
-/// cartridges with a freeze button (Action Replay, Final Cartridge III and similar types are refused).
+/// Cartridges with buttons have them in <see cref="Buttons"/>: the freeze button of Action Replay, Final
+/// Cartridge I and III and Super Snapshot V5, and the reset button of Action Replay and Final Cartridge III. A
+/// freeze asserts NMI; the cartridge selects the Ultimax configuration when the CPU starts the NMI sequence, thus
+/// the CPU reads the NMI vector from the cartridge ROM. The rules are those of the VICE source.
+/// </para>
+/// <para>
+/// Not emulated: writes to flash memory (EasyFlash, GMod2: the ROM is read-only), the serial EEPROM of GMod2, the
+/// read of the Action Replay register (on the hardware it stores the value on the bus), and the other freezer
+/// cartridges (Atomic Power, Retro Replay, KCS Power and similar types are refused).
 /// </para>
 /// <para>
 /// The device keeps state (the selected bank), thus one instance belongs in one machine. A reset of the machine
@@ -52,7 +62,9 @@ public sealed class BankedCartridge : ExpansionDevice
     private readonly byte[] _hi;            // the ROMH banks, 8 KiB each (the same array as _lo for Ocean)
     private readonly int _bankMask;
     private readonly bool _exromStart, _gameStart;
-    private readonly byte[]? _ram;          // EasyFlash: 256 bytes in I/O 2
+    private readonly byte[]? _ram;          // EasyFlash: 256 bytes in I/O 2. Action Replay, Super Snapshot: 8 KiB
+    private readonly bool _modeLines;       // the lines come from _mode (the cartridges with a freeze button)
+    private readonly ExpansionButton[] _buttons;
 
     private int _bank;                      // the selected bank (for Zaxxon: the ROMH bank)
     private byte _control;                  // the last value of the control register
@@ -60,14 +72,20 @@ public sealed class BankedCartridge : ExpansionDevice
     private bool _locked;                   // no more changes until reset
     private int _idle;                      // Epyx: cycles since the last read of ROML or I/O 1
     private int _mappedLo = -1, _mappedHi = -1;
+    private int _mode;                      // bit 0: GAME low, bit 1: EXROM high (as the VICE modes)
+    private bool _ramOn;                    // the RAM is in the ROML window
+    private bool _frozen;                   // Final Cartridge I: Ultimax after a freeze
+    private bool _freezePending;            // the freeze button asserted NMI and the CPU did not start the sequence yet
+
+    private const int MapRam = -2, MapNothing = -3;
 
     /// <summary>The names of the hardware types, for messages.</summary>
     public static IReadOnlyList<(int Type, string Name)> SupportedTypes { get; } = new (int, string)[]
     {
-        (0, "normal cartridge"), (4, "Simons' BASIC"), (5, "Ocean"), (7, "Fun Play / Power Play"), (8, "Super Games"),
+        (0, "normal cartridge"), (1, "Action Replay"), (3, "Final Cartridge III"), (4, "Simons' BASIC"), (5, "Ocean"), (7, "Fun Play / Power Play"), (8, "Super Games"),
         (10, "Epyx FastLoad"), (12, "Rex Utility"), (13, "Final Cartridge I"), (15, "C64 Game System / System 3"),
         (16, "Warp Speed"), (17, "Dinamic"), (18, "Zaxxon / Super Zaxxon"), (19, "Magic Desk / Domark / HES Australia"),
-        (21, "Comal-80"), (32, "EasyFlash"), (57, "RGCD"), (60, "GMod2"), (85, "Magic Desk 16K"),
+        (20, "Super Snapshot V5"), (21, "Comal-80"), (32, "EasyFlash"), (57, "RGCD"), (60, "GMod2"), (85, "Magic Desk 16K"),
     };
 
     /// <summary>True when this class (or <see cref="Cartridge"/> for type 0) emulates the .CRT hardware type.</summary>
@@ -92,7 +110,7 @@ public sealed class BankedCartridge : ExpansionDevice
         _bankMask = banks - 1;
         _lo = new byte[banks * BankSize];
         _lo.AsSpan().Fill(0xFF);
-        bool ocean = _type == CartridgeHardware.Ocean;
+        bool ocean = _type is CartridgeHardware.Ocean or CartridgeHardware.ActionReplay;   // one ROM in both windows
         _hi = ocean ? _lo : new byte[banks * BankSize];
         if (!ocean) _hi.AsSpan().Fill(0xFF);
         foreach (var chip in chips)
@@ -135,11 +153,27 @@ public sealed class BankedCartridge : ExpansionDevice
                 _gameStart = false;
                 _ram = new byte[256];
                 break;
+            case CartridgeHardware.ActionReplay:
+            case CartridgeHardware.SuperSnapshot5:
+                _ram = new byte[BankSize];
+                _modeLines = true;
+                break;
+            case CartridgeHardware.FinalCartridge3:
+                _modeLines = true;
+                break;
             default:
                 _exromStart = false;
                 _gameStart = true;
                 break;
         }
+        var freeze = new ExpansionButton("freeze", "Freeze", ExpansionButtonKind.Freeze);
+        var reset = new ExpansionButton("reset", "Reset", ExpansionButtonKind.Reset);
+        _buttons = _type switch
+        {
+            CartridgeHardware.ActionReplay or CartridgeHardware.FinalCartridge3 => new[] { freeze, reset },
+            CartridgeHardware.FinalCartridge1 or CartridgeHardware.SuperSnapshot5 => new[] { freeze },
+            _ => Array.Empty<ExpansionButton>(),
+        };
         Reset(hard: true);
     }
 
@@ -155,11 +189,71 @@ public sealed class BankedCartridge : ExpansionDevice
     /// <summary>True when the program switched the ROM off.</summary>
     public bool IsOff => _off;
 
+    /// <summary>True from the press of the freeze button until the CPU starts the NMI sequence.</summary>
+    public bool FreezePending => _freezePending;
+
+    /// <summary>True when the RAM of the cartridge is in the ROML window.</summary>
+    public bool RamSelected => _ramOn;
+
     /// <inheritdoc />
     public override bool IsClocked => _type == CartridgeHardware.EpyxFastLoad;
 
     /// <inheritdoc />
-    public override bool WatchesRomL => _type is CartridgeHardware.EpyxFastLoad or CartridgeHardware.Zaxxon;
+    public override bool WatchesRomL =>
+        _type is CartridgeHardware.EpyxFastLoad or CartridgeHardware.Zaxxon or CartridgeHardware.ActionReplay or CartridgeHardware.SuperSnapshot5;
+
+    /// <inheritdoc />
+    public override bool WatchesNmi => _buttons.Length > 0;
+
+    /// <inheritdoc />
+    public override IReadOnlyList<ExpansionButton> Buttons => _buttons;
+
+    /// <inheritdoc />
+    public override void SetButton(string id, bool pressed)
+    {
+        ExpansionButton? button = null;
+        foreach (var b in _buttons)
+            if (b.Id == id) button = b;
+        if (button is null) base.SetButton(id, pressed);
+        if (!pressed) return;
+        if (button!.Kind == ExpansionButtonKind.Reset)
+        {
+            PulseReset();
+        }
+        else
+        {
+            // The NMI line goes low. The rest follows when the CPU starts the NMI sequence (NmiTaken).
+            _freezePending = true;
+            Nmi = true;
+        }
+    }
+
+    /// <inheritdoc />
+    public override void NmiTaken()
+    {
+        if (!_freezePending) return;
+        _freezePending = false;
+        switch (_type)
+        {
+            case CartridgeHardware.ActionReplay:
+            case CartridgeHardware.SuperSnapshot5:
+                _locked = false;
+                _mode = 3;
+                _bank = 0;
+                _ramOn = true;
+                break;
+            case CartridgeHardware.FinalCartridge3:
+                _locked = false;
+                _mode = 3;
+                break;
+            case CartridgeHardware.FinalCartridge1:
+                _frozen = true;
+                _off = false;
+                Nmi = false;
+                break;
+        }
+        Apply();
+    }
 
     /// <inheritdoc />
     public override void Reset(bool hard)
@@ -169,6 +263,21 @@ public sealed class BankedCartridge : ExpansionDevice
         _off = false;
         _locked = false;
         _idle = 0;
+        _frozen = false;
+        _freezePending = false;
+        Nmi = false;
+        _ramOn = false;
+        _mode = 0;
+        switch (_type)
+        {
+            case CartridgeHardware.FinalCartridge3:
+                _mode = 1;                          // 16K
+                break;
+            case CartridgeHardware.SuperSnapshot5:
+                _mode = 3;                          // Ultimax: the reset vector comes from the cartridge
+                _ramOn = true;
+                break;
+        }
         if (hard && _ram is not null) Array.Clear(_ram, 0, _ram.Length);
         Apply();
     }
@@ -210,12 +319,26 @@ public sealed class BankedCartridge : ExpansionDevice
                 break;
         }
         if (_off) exrom = game = true;
+        if (_frozen)
+        {
+            exrom = true;
+            game = false;
+        }
+        if (_modeLines)
+        {
+            exrom = (_mode & 2) != 0;
+            game = (_mode & 1) == 0;
+        }
         lo &= _bankMask;
         hi &= _bankMask;
+        if (_ramOn) lo = MapRam;
+        else if (_type == CartridgeHardware.SuperSnapshot5 && _locked) lo = MapNothing;
         if (lo != _mappedLo)
         {
             _mappedLo = lo;
-            MapRomL(_lo, lo * BankSize);
+            if (lo == MapRam) MapRomL(_ram);
+            else if (lo == MapNothing) MapRomL(null);
+            else MapRomL(_lo, lo * BankSize);
         }
         if (hi != _mappedHi)
         {
@@ -254,6 +377,39 @@ public sealed class BankedCartridge : ExpansionDevice
                 break;
             case CartridgeHardware.FinalCartridge1:
                 _off = io1;
+                _frozen = false;
+                break;
+            case CartridgeHardware.ActionReplay:
+                if (_locked) return;
+                if (!io1)
+                {
+                    if (_ramOn) _ram![0x1F00 + (address & 0xFF)] = value;
+                    return;
+                }
+                _control = value;
+                _mode = value & 3;
+                _ramOn = (value & 0x20) != 0;
+                if ((value & 0x23) == 0x22) _mode = 0;          // RAM in the 8K configuration
+                _bank = (value >> 3) & 3;
+                if ((value & 0x40) != 0) Nmi = false;           // the freeze ends
+                if ((value & 4) != 0) _locked = true;           // the register is off until a freeze or a reset
+                break;
+            case CartridgeHardware.FinalCartridge3:
+                if (io1 || (address & 0xFF) != 0xFF || _locked) return;
+                _control = value;
+                _bank = value & 0x0F;
+                _mode = ((value >> 3) & 2) | (((value >> 5) & 1) ^ 1);
+                Nmi = (value & 0x40) == 0;
+                _locked = (value & 0x80) != 0;
+                break;
+            case CartridgeHardware.SuperSnapshot5:
+                if (!io1 || _locked) return;
+                _control = value;
+                _mode = ((value & 1) ^ 1) | ((value & 2) ^ 2);
+                _bank = ((value >> 2) & 1) | ((value >> 3) & 2) | ((value >> 3) & 4);
+                _ramOn = (value & 2) == 0;
+                _locked = (value & 8) != 0;
+                if ((value & 1) != 0) Nmi = false;
                 break;
             case CartridgeHardware.C64GameSystem:
                 if (io1) _bank = address & 0x3F;
@@ -318,6 +474,7 @@ public sealed class BankedCartridge : ExpansionDevice
                 break;
             case CartridgeHardware.FinalCartridge1:
                 _off = io1;
+                _frozen = false;
                 Apply();
                 return PeekIo(address);
             case CartridgeHardware.C64GameSystem:
@@ -347,6 +504,14 @@ public sealed class BankedCartridge : ExpansionDevice
                 return _lo[0x1E00 + (address & 0x1FF)];
             case CartridgeHardware.EasyFlash:
                 return address < 0xDF00 ? null : _ram![address & 0xFF];
+            case CartridgeHardware.ActionReplay:
+                if (address < 0xDF00 || _locked) return null;
+                return _ramOn ? _ram![0x1F00 + (address & 0xFF)] : _lo[(_bank & _bankMask) * BankSize + 0x1F00 + (address & 0xFF)];
+            case CartridgeHardware.FinalCartridge3:
+                return _lo[(_bank & _bankMask) * BankSize + 0x1E00 + (address & 0x1FF)];
+            case CartridgeHardware.SuperSnapshot5:
+                if (address >= 0xDF00 || _locked) return null;
+                return _lo[(_bank & _bankMask) * BankSize + 0x1E00 + (address & 0xFF)];
             default:
                 return null;
         }
@@ -366,6 +531,12 @@ public sealed class BankedCartridge : ExpansionDevice
             _bank = bank;
             Apply();
         }
+    }
+
+    /// <inheritdoc />
+    public override void RomLWrite(ushort address, byte value)
+    {
+        if (_ramOn) _ram![address & 0x1FFF] = value;
     }
 
     /// <inheritdoc />

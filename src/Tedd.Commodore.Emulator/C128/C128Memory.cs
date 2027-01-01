@@ -418,7 +418,7 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
         if (rom is null) SetSpecial(firstPage, 0x20, Kind.Open, true);
         // A device that watches ROML gets each read of it: no direct pages.
         else if (firstPage == 0x80 && ReferenceEquals(rom, _romL) && _expansion is { WatchesRomL: true })
-            SetSpecial(firstPage, 0x20, Kind.RomL, true);
+            SetSpecial(firstPage, 0x20, Kind.RomL, false);
         else SetRom(firstPage, 0x20, rom, romOffset);
     }
 
@@ -709,6 +709,12 @@ public sealed class C128Memory : IPagedBus, IVicMemory, IVicSpans
                 {
                     Store(_map.RamFFBias + address, value);
                 }
+                return;
+            case Kind.RomL:
+                // The RAM under ROML gets the value, and the device that watches the window.
+                Store(_wrBias[address >> 8] + address, value);
+                Lagging?.BeforeForeignAccess();
+                _expansion!.RomLWrite(address, value);
                 return;
             default:
                 return;   // open (Ultimax): nothing listens

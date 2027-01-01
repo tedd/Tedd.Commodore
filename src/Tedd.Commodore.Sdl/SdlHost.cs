@@ -310,6 +310,12 @@ internal sealed class SdlHost : IDisposable
             case SystemCommand.CapsLock:
                 Log(_session.CapsLock ? "CAPS LOCK on" : "CAPS LOCK off");
                 break;
+            case SystemCommand.CartridgeFreeze:
+                Log("Cartridge freeze button");
+                break;
+            case SystemCommand.CartridgeReset:
+                Log("Cartridge reset button");
+                break;
         }
     }
 

@@ -328,6 +328,8 @@ public sealed class EmulatorSession
                 {
                     if (action.Command == SystemCommand.ToggleColumns) Display40Columns = !Display40Columns;
                     else if (action.Command == SystemCommand.CapsLock) CapsLock = !CapsLock;
+                    else if (action.Command == SystemCommand.CartridgeFreeze) PressCartridgeButton(ExpansionButtonKind.Freeze);
+                    else if (action.Command == SystemCommand.CartridgeReset) PressCartridgeButton(ExpansionButtonKind.Reset);
                     Command?.Invoke(action.Command);
                 }
                 break;
@@ -441,6 +443,27 @@ public sealed class EmulatorSession
 
     /// <summary>The device in the expansion port: a cartridge, a device of your own, or null.</summary>
     public ExpansionDevice? Expansion => Machine.Expansion;
+
+    /// <summary>The buttons of the device in the expansion port (freeze, reset and others), or an empty list.</summary>
+    public IReadOnlyList<ExpansionButton> CartridgeButtons => Machine.Expansion?.Buttons ?? Array.Empty<ExpansionButton>();
+
+    /// <summary>
+    /// Presses a button of the cartridge and releases it after about one frame. Call it on the emulation thread
+    /// (through the runner's Invoke while the machine runs).
+    /// </summary>
+    public void PressCartridgeButton(string id) => Machine.PressExpansionButton(id);
+
+    /// <summary>Presses the first button of a kind (the freeze button, the reset button). False when the cartridge has none.</summary>
+    public bool PressCartridgeButton(ExpansionButtonKind kind)
+    {
+        foreach (var button in CartridgeButtons)
+        {
+            if (button.Kind != kind) continue;
+            Machine.PressExpansionButton(button.Id);
+            return true;
+        }
+        return false;
+    }
 
     /// <summary>
     /// Plugs a device into the expansion port, replacing whatever is there (null empties the port). With

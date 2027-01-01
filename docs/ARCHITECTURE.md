@@ -184,7 +184,12 @@ public abstract class ExpansionDevice
     virtual void WriteIo(ushort address, byte value);
     virtual void Reset(bool hard);                           // the reset line (hard = power cycle)
     virtual bool IsClocked;  virtual void Clock(int systemClockHz);   // a device with its own clock: called at the end of each system cycle
-    virtual bool WatchesRomL;  virtual void RomLRead(ushort address); // a device that must see each CPU read of ROML
+    virtual bool WatchesRomL;  virtual void RomLRead(ushort address); // a device that must see each CPU access of ROML
+    virtual void RomLWrite(ushort address, byte value);      // (RAM in the window)
+    virtual bool WatchesNmi;  virtual void NmiTaken();       // a freezer: the CPU is in the first cycle of an NMI sequence
+    virtual IReadOnlyList<ExpansionButton> Buttons;          // id, label, kind (Freeze, Reset, Input)
+    virtual void SetButton(string id, bool pressed);
+    protected void PulseReset();                             // pull the RESET line: the machine resets before its next cycle
 }
 public sealed class Cartridge : ExpansionDevice;             // fixed ROML/ROMH and lines from a raw or .CRT image
 public sealed class BankedCartridge : ExpansionDevice;      // .CRT hardware types with bank switching
@@ -192,6 +197,7 @@ public sealed class CrtFile;                                // Parse(bytes); Cre
 public sealed class CoprocessorCartridge : ExpansionDevice;  // a RISC-V microcontroller on a cartridge: docs/COPROCESSOR.md
 
 CommodoreMachine: ExpansionDevice? Expansion; void AttachExpansion(ExpansionDevice? device); void AttachCartridge(Cartridge?);
+                  void SetExpansionButton(string id, bool pressed); void PressExpansionButton(string id, int holdCycles = 20000);
 C64Memory, C128Memory: ExpansionDevice? Expansion { get; set; }
 ```
 
@@ -204,33 +210,49 @@ C64Memory, C128Memory: ExpansionDevice? Expansion { get; set; }
   what the CPU reads by writing into its own array. Where the PLA selects a window that has no array, the CPU reads
   open bus. CPU writes to ROML/ROMH addresses go to the RAM underneath, as before. The VIC sees ROMH only in Ultimax
   mode ($3000-$3FFF of every bank, from the upper 4K of the window). A device with `WatchesRomL` gets `RomLRead` for
-  each CPU read of ROML (the byte comes from the same array); the CPU then reads that window through the slow path.
+  each CPU read of ROML (the byte comes from the same array) and `RomLWrite` for each CPU write while the window is
+  mapped (the RAM of the computer gets the value too); the CPU then accesses that window through the slow path.
+* **Buttons.** A device lists its buttons in `Buttons`; a host presses them through the machine
+  (`PressExpansionButton`, or `EmulatorSession.PressCartridgeButton`), on the emulation thread. The WPF front end has
+  them under Machine > Cartridge Buttons, the web page shows one button for each, and the key bindings have the
+  commands `CartridgeFreeze` and `CartridgeReset` (no default key). A reset button calls `PulseReset`: the machine
+  does a reset, not a power cycle. A freeze button asserts NMI. The cartridge must change the memory configuration
+  after the instruction that executes and before the CPU reads the NMI vector; the hardware finds that moment from
+  the bus signals, here the 6510 core calls `NmiTaken` in the first cycle of the NMI sequence (VICE changes the
+  configuration 3 cycles after the NMI instead). If another source holds the NMI line low at the press, there is no
+  edge and the freeze waits, as on the hardware.
 * **Cartridge files.** `CrtFile.CreateDevice` makes the device for a .CRT file: `Cartridge` for hardware type 0,
   `BankedCartridge` for these types (register rules of the VICE documentation of the format; the lines at power-on
   follow from the type, not from the header):
 
   | Type | Name | Banks | Control |
   |---|---|---|---|
+  | 1 | Action Replay (4.2, 5, 6) | 4 x 8K, 8K RAM | write $DE00: bit 0 GAME low, bit 1 EXROM high, bit 2 cartridge and register off, bits 3-4 bank, bit 5 RAM at $8000 and in I/O 2, bit 6 end of the freeze (NMI released). I/O 2 shows $9F00-$9FFF. Buttons: freeze (Ultimax, bank 0 at $E000, RAM at $8000), reset |
+  | 3 | Final Cartridge III | 4 or 16 x 16K | write $DFFF: bits 0-3 bank, bit 4 EXROM, bit 5 GAME, bit 6 = 0 pulls NMI, bit 7 hides the register. I/O 1 and 2 show $9E00-$9FFF. Buttons: freeze (Ultimax, the bank stays, the register shows again), reset |
   | 4 | Simons' BASIC | 8K + 8K | write $DE00: 1 = second ROM at $A000, 0 = off; a read of $DE00 = off |
   | 5 | Ocean | up to 64 x 8K | write $DE00: bank (bits 0-5); the same bank at $8000 and $A000 (512K: $8000 only) |
   | 7 | Fun Play / Power Play | 16 x 8K | write $DE00: bank in bits 3-5 and bit 0; $86 = ROM off |
   | 8 | Super Games | 4 x 16K | write $DF00: bits 0-1 bank, bit 2 off, bit 3 lock until reset |
   | 10 | Epyx FastLoad | 8K | a read of ROML or I/O 1 holds the ROM on for 512 cycles; I/O 2 shows $9F00-$9FFF |
   | 12 | Rex Utility | 8K | read $DF00-$DFBF = off, read $DFC0-$DFFF = on |
-  | 13 | Final Cartridge I | 16K | an access to I/O 1 = off, to I/O 2 = on; both show $9E00-$9FFF |
+  | 13 | Final Cartridge I | 16K | an access to I/O 1 = off, to I/O 2 = on; both show $9E00-$9FFF. Button: freeze (Ultimax, NMI released at once) |
   | 15 | C64 Game System / System 3 | 64 x 8K | write $DE00+n: bank n; a read of I/O 1: bank 0 |
   | 16 | Warp Speed | 16K | write I/O 2 = off, write I/O 1 = on; I/O 1 and 2 show $9E00-$9FFF |
   | 17 | Dinamic | 16 x 8K | read $DE00+n: bank n |
   | 18 | Zaxxon / Super Zaxxon | 4K + 2 x 8K | a read of $8000-$8FFF or $9000-$9FFF selects the $A000 bank 0 or 1 |
   | 19 | Magic Desk / Domark / HES Australia | up to 128 x 8K | write $DE00: bank, bit 7 = off |
+  | 20 | Super Snapshot V5 | 4 or 8 x 16K, 8K RAM | write $DE00: bit 0 GAME (1 = high, releases NMI), bit 1 = 0 RAM at $8000 and EXROM high, 1 = EXROM low, bits 2, 4, 5 bank, bit 3 ROM and register off. I/O 1 shows $9E00-$9EFF. Starts in Ultimax. Button: freeze (Ultimax, bank 0, RAM at $8000) |
   | 21 | Comal-80 | 4 x 16K | write $DE00: bits 0-1 bank, bit 6 = off (subtype 1: bit 6 GAME, bit 5 EXROM) |
   | 32 | EasyFlash | 64 x (8K + 8K) | $DE00 bank, $DE02 lines (bit 2 M, bit 1 X, bit 0 G); 256 bytes of RAM at $DF00; starts in Ultimax mode |
   | 57 | RGCD | 8 x 8K | write $DE00: bits 0-2 bank, bit 3 = off until reset |
   | 60 | GMod2 | 64 x 8K | write $DE00: bits 0-5 bank, bit 6 = off |
   | 85 | Magic Desk 16K | up to 128 x 16K | as Magic Desk |
 
-  Not emulated: writes to flash memory (EasyFlash, GMod2), the EEPROM of GMod2, the third ROM socket of Comal-80 and
-  every cartridge with a freeze button (Action Replay, Final Cartridge III and similar). Other hardware types give a
+  The rules of the types with buttons come from the VICE source; their tests use ROMs that are made in the tests,
+  no ROM of a real freezer cartridge was run. Not emulated: writes to flash memory (EasyFlash, GMod2), the EEPROM
+  of GMod2, the third ROM socket of Comal-80, the read of the Action Replay register, the 32K RAM expansion of
+  Super Snapshot, and the other freezer cartridges (Atomic Power, Retro Replay, KCS Power, Expert and similar).
+  Other hardware types give a
   `NotSupportedException` that lists the supported types. A bank change is a change of the memory map, thus the
   6510 core drops the code it compiled from the ROM window.
 * **I/O 1 / I/O 2** ($DE00-$DEFF / $DF00-$DFFF) reach the device only while the I/O area is mapped, with the full

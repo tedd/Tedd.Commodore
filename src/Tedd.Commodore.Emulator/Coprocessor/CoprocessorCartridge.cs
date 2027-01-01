@@ -59,6 +59,9 @@ public sealed class CoprocessorCartridge : ExpansionDevice
     private long _idleTicks;
     private int _systemClockHz = 985248;
     private uint _softwarePending;
+    private readonly ExpansionButton[] _buttons;
+    private byte _buttonLevel;         // bit n: button n is down
+    private byte _buttonLatch;         // bit n: button n went down and the firmware did not acknowledge
 
     public CoprocessorCartridge(CoprocessorSpec spec, string name = "co-processor", CoprocessorLimits? limits = null)
         : base(name)
@@ -70,6 +73,17 @@ public sealed class CoprocessorCartridge : ExpansionDevice
         _cores = new RiscVCore[_spec.Cores];
         for (int i = 0; i < _cores.Length; i++) _cores[i] = new RiscVCore(this, _memory, i);
         _timeCompare = new ulong[_cores.Length];
+        _buttons = new ExpansionButton[_spec.Buttons.Count];
+        for (int i = 0; i < _buttons.Length; i++)
+        {
+            var b = _spec.Buttons[i];
+            _buttons[i] = new ExpansionButton(b.Id, b.Label, b.Action switch
+            {
+                CoprocessorButtonAction.Reset => ExpansionButtonKind.Reset,
+                CoprocessorButtonAction.Nmi => ExpansionButtonKind.Freeze,
+                _ => ExpansionButtonKind.Input,
+            });
+        }
         Reset(hard: true);
     }
 
@@ -104,6 +118,56 @@ public sealed class CoprocessorCartridge : ExpansionDevice
 
     public override bool IsClocked => true;
 
+    /// <inheritdoc />
+    public override IReadOnlyList<ExpansionButton> Buttons => _buttons;
+
+    /// <summary>Bit n: button n is down.</summary>
+    public byte ButtonLevels => _buttonLevel;
+
+    /// <summary>Bit n: button n went down and the firmware did not acknowledge it.</summary>
+    public byte ButtonLatch => _buttonLatch;
+
+    /// <inheritdoc />
+    public override void SetButton(string id, bool pressed)
+    {
+        int n = Array.FindIndex(_buttons, b => b.Id == id);
+        if (n < 0) base.SetButton(id, pressed);
+        byte bit = (byte)(1 << n);
+        bool was = (_buttonLevel & bit) != 0;
+        if (was == pressed) return;
+        if (pressed)
+        {
+            _buttonLevel |= bit;
+            _buttonLatch |= bit;
+            if (_spec.Buttons[n].Action == CoprocessorButtonAction.Reset) PulseReset();
+        }
+        else
+        {
+            _buttonLevel &= (byte)~bit;
+        }
+        UpdateExternal();
+        UpdateLines();
+    }
+
+    private bool NmiButtonDown
+    {
+        get
+        {
+            for (int i = 0; i < _buttons.Length; i++)
+                if ((_buttonLevel >> i & 1) != 0 && _spec.Buttons[i].Action == CoprocessorButtonAction.Nmi) return true;
+            return false;
+        }
+    }
+
+    // The external interrupt of the cores: a signal from the C64 or a button that went down.
+    private bool ExternalPending => _requestPending || _buttonLatch != 0;
+
+    private void UpdateExternal()
+    {
+        bool on = ExternalPending;
+        foreach (var core in _cores) core.SetPending(RiscVCore.InterruptExternal, on);
+    }
+
     #region Start and stop
 
     public override void Reset(bool hard)
@@ -113,6 +177,7 @@ public sealed class CoprocessorCartridge : ExpansionDevice
         Array.Clear(_toComputer, 0, 16);
         _irqEnable = _nmiEnable = false;
         _requestPending = _responsePending = false;
+        _buttonLatch = 0;
         _pointer = 0;
         _io2Address = 0;
         _io2Enable = false;
@@ -144,7 +209,7 @@ public sealed class CoprocessorCartridge : ExpansionDevice
             _timeCompare[i] = ulong.MaxValue;
         }
         _cores[0].Start(_spec.EntryAddress, (uint)_spec.RamBytes);
-        _cores[0].SetPending(RiscVCore.InterruptExternal, _requestPending);
+        _cores[0].SetPending(RiscVCore.InterruptExternal, ExternalPending);
         _run = true;
     }
 
@@ -255,7 +320,7 @@ public sealed class CoprocessorCartridge : ExpansionDevice
     {
         SetLines(_exrom, _game);
         Irq = _responsePending && _irqEnable;
-        Nmi = _responsePending && _nmiEnable;
+        Nmi = (_responsePending && _nmiEnable) || NmiButtonDown;
     }
 
     private void ApplyMap()
@@ -292,7 +357,7 @@ public sealed class CoprocessorCartridge : ExpansionDevice
     private void SetRequest(bool on)
     {
         _requestPending = on;
-        foreach (var core in _cores) core.SetPending(RiscVCore.InterruptExternal, on);
+        UpdateExternal();
     }
 
     private byte Register(int r, bool sideEffects)
@@ -328,6 +393,8 @@ public sealed class CoprocessorCartridge : ExpansionDevice
             case 0x2E: return (byte)(_io2Address >> 24);
             case 0x2F: return (byte)(_io2Enable ? 1 : 0);
             case 0x30: return (byte)((_exrom ? 1 : 0) | (_game ? 2 : 0));
+            case 0x31: return _buttonLevel;
+            case 0x32: return (byte)_buttons.Length;
             case 0x34: case 0x35: case 0x36: case 0x37: return (byte)(_spec.FrequencyHz >> (8 * (r - 0x34)));
             case 0x38: return (byte)'R';
             case 0x39: return (byte)'V';
@@ -443,6 +510,7 @@ public sealed class CoprocessorCartridge : ExpansionDevice
             case 0x64: return _memory.Size;
             case 0x68: return (uint)_cores.Length;
             case 0x6C: return (uint)_systemClockHz;
+            case 0x70: return (uint)(_buttonLevel | _buttonLatch << 8 | _buttons.Length << 16);
             default: return 0;
         }
     }
@@ -474,7 +542,7 @@ public sealed class CoprocessorCartridge : ExpansionDevice
             if (target != core && target.State != RiscVCoreState.Running && target.State != RiscVCoreState.Waiting && (value & 3) == 0 && value < _memory.Size)
             {
                 target.Start(value, 0);
-                target.SetPending(RiscVCore.InterruptExternal, _requestPending);
+                target.SetPending(RiscVCore.InterruptExternal, ExternalPending);
                 _timeCompare[target.Index] = ulong.MaxValue;
             }
             return true;
@@ -498,6 +566,13 @@ public sealed class CoprocessorCartridge : ExpansionDevice
             case 0x4C: SetCompare(core, (_timeCompare[core.Index] & 0x00000000FFFFFFFF) | (ulong)value << 32); break;
             case 0x50: SetSoftware(_softwarePending | value); break;
             case 0x54: SetSoftware(_softwarePending & ~value); break;
+            case 0x70:
+                _buttonLatch &= (byte)~value;
+                UpdateExternal();
+                break;
+            case 0x74:
+                if ((value & 1) != 0) PulseReset();
+                break;
             case 0x58:
                 if (_console.Count >= ConsoleLimit) _console.RemoveRange(0, ConsoleLimit / 4);
                 _console.Add((byte)value);

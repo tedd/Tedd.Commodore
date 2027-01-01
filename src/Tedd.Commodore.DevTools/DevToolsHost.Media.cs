@@ -46,6 +46,7 @@ public sealed partial class DevToolsHost
                     .Number("rv_ram_mb", "crt: RAM of the co-processor in MiB. Default 64.")
                     .Int("rv_cores", "crt: number of cores. Default 2.")
                     .Bool("rv_autostart", "crt: the processor starts at reset. Default true.")
+                    .String("rv_buttons", "crt: the buttons on the board of the co-processor cartridge, at most 8, as \"label:action\" separated by commas; the action is input (the firmware reads it; default), reset (RESET of the C64) or nmi (NMI of the C64). Example: \"Freeze:nmi, Reset:reset, Menu\". The file keeps them; press them with the cartridge tool.")
                     .Bool("load", "Attach the new file to the machine. Default false."),
             FileCreate);
     }

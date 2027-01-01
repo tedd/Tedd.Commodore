@@ -374,6 +374,12 @@ public partial class Emulator : ComponentBase, IDisposable
 
     private void FocusScreen() => C64Js.FocusElement(ScreenId);
 
+    private void PressCartridgeButton(string id)
+    {
+        try { _session?.PressCartridgeButton(id); }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { }   // the cartridge changed
+    }
+
     private void Reset()
     {
         _session?.Reset(hard: false);

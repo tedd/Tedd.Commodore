@@ -94,6 +94,14 @@
 
     <div class="emu-toolbar">
         <button class="btn" @onclick="Reset" disabled="@(!IsRunning)" title="Reset (F11)">Reset</button>
+        @if (_session is { } buttonSession)
+        {
+            @foreach (var cartridgeButton in buttonSession.CartridgeButtons)
+            {
+                var buttonId = cartridgeButton.Id;
+                <button class="btn" @onclick="() => PressCartridgeButton(buttonId)" disabled="@(!IsRunning)" title="Button on the cartridge">@cartridgeButton.Label</button>
+            }
+        }
         <button class="btn @(_session?.Paused == true ? "active" : "")" @onclick="TogglePauseAsync" disabled="@(!IsRunning)" title="Pause (Pause key)">@(_session?.Paused == true ? "Resume" : "Pause")</button>
         <button class="btn @(_session?.Warp == true ? "active" : "")" @onclick="ToggleWarp" disabled="@(!IsRunning)" title="Run as fast as possible, audio off">Warp</button>
         <button class="btn" @onclick="Screenshot" disabled="@(!IsRunning)" title="Save the screen as PNG (F12)">Screenshot</button>
