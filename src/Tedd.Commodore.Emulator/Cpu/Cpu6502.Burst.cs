@@ -143,6 +143,33 @@ public sealed partial class Cpu6502
         return (int)(Cycles + StallCycles - start);
     }
 
+    private long _instructionStart;
+    private bool _stopsAtSpecialCode;
+
+    /// <summary>
+    /// The value of <see cref="Cycles"/> before the current instruction of a burst; valid during its accesses to the
+    /// chips, and after a burst that ended before its budget.
+    /// </summary>
+    internal long InstructionStart => _instructionStart;
+
+    /// <summary>
+    /// Runs whole instructions until <paramref name="cycleCount"/> cycles are done or passed. Returns the number of
+    /// cycles; fewer when a chip access asked for it with <see cref="RequestBurstExit"/>, when the next instruction
+    /// must go cycle by cycle (an interrupt), or when it is not in ordinary memory.
+    /// </summary>
+    internal long RunInstructions(long cycleCount)
+    {
+        long start = Cycles;
+        _burstExitRequested = false;
+        _inFastBurst = true;
+        _stopsAtSpecialCode = true;
+        while (Cycles - start < cycleCount && _pagedBus!.ReadPages[PC >> 8] is not null && CanEnterFastBurst())
+            RunFastPagedBurst(start + cycleCount - 1, start + StallCycles + cycleCount, exactBudget: false);
+        _stopsAtSpecialCode = false;
+        _inFastBurst = false;
+        return Cycles - start;
+    }
+
     private static bool IsCiaPage(int page) => (page & 0xFE) == 0xDC;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -271,6 +298,7 @@ public sealed partial class Cpu6502
                         s = jitState.S;
                         p = jitState.P;
                         cycles = jitState.Cycles;
+                        _instructionStart = cycles - 2;     // the latest possible start of its last instruction
                         executedFast = true;
                         codePage = -1;
                         continue;
@@ -287,7 +315,7 @@ public sealed partial class Cpu6502
 #else
                 opcode = codeArr![codeBias + pc];
 #endif
-                fast3BytePage = (pc & 0xFF) <= 0xFD;
+                fast3BytePage = (pc & 0xFF) <= 0xFC;     // not at $FFFD: PC goes round there
                 pc = (pc + 1) & 0xFFFF;
             }
             else if (pPage == 0 && pc >= 2)
@@ -318,15 +346,17 @@ public sealed partial class Cpu6502
                     codeBias = readBiases[pPage];
                     opcode = pageArr[codeBias + pc];
 #endif
-                    fast3BytePage = (pc & 0xFF) <= 0xFD;
+                    fast3BytePage = (pc & 0xFF) <= 0xFC;     // not at $FFFD: PC goes round there
                     pc = (pc + 1) & 0xFFFF;
                 }
                 else
                 {
+                    if (_stopsAtSpecialCode) break;
                     goto ExecuteOneViaClockBeforeFetch;
                 }
             }
 
+            _instructionStart = cycles;
             lastBus = opcode;
 
             switch (opcode)

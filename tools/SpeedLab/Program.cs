@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -152,8 +153,14 @@ internal static class Program
         {
             CommodoreMachine? a = w.Create(), b = w.Create();
             if (a is null || b is null) { Console.WriteLine(w.Id + ": files missing"); return; }
+            // The writes to I/O registers of the current frame: the first different one is where to look.
+            List<string> writesA = new(), writesB = new();
+            a.IoWriteObserver = (address, value) => writesA.Add($"${address:X4}={value:X2} in CPU cycle {a.Cpu.Cycles}");
+            b.IoWriteObserver = (address, value) => writesB.Add($"${address:X4}={value:X2} in CPU cycle {b.Cpu.Cycles}");
             for (int f = 0; f < (frames > 0 ? frames : w.HashFrames); f++)
             {
+                writesA.Clear();
+                writesB.Clear();
                 w.BeforeFrame?.Invoke(a, f);
                 w.BeforeFrame?.Invoke(b, f);
                 a.TypeText("");
@@ -171,6 +178,9 @@ internal static class Program
                     errors++;
                     Console.WriteLine($"{w.Id}: frame {f}");
                     foreach (var l in found) Console.WriteLine("    " + l);
+                    int i = 0;
+                    while (i < writesA.Count && i < writesB.Count && writesA[i] == writesB[i]) i++;
+                    Console.WriteLine($"    I/O write {i}: {writesB.ElementAtOrDefault(i)}, expected {writesA.ElementAtOrDefault(i)}; before: {(i > 0 ? writesA[i - 1] : "none")}");
                 }
                 return;
             }

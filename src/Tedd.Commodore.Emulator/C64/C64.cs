@@ -104,7 +104,7 @@ public sealed class C64 : CommodoreMachine
         }
         else
         {
-            ClockScaledCpu();
+            ClockScaledCpu(CpuRatio);
         }
         Audio.Clock();
         ClockPeripherals();
@@ -117,29 +117,6 @@ public sealed class C64 : CommodoreMachine
     private protected override void SetLagging(bool lagging) => Memory.Lagging = lagging ? this : null;
 
     private protected override bool SetWriteGuard(ulong bankPages) => Memory.SetWriteGuard(bankPages);
-
-    private protected override void ClockScaledCpu()
-    {
-        double mult = SpeedMultiplier;
-        CpuCycleAccumulator += mult;
-        double maxCap = Math.Max(16.0, mult * 64.0);
-        if (CpuCycleAccumulator > maxCap)
-            CpuCycleAccumulator = maxCap;
-
-        long due = (long)CpuCycleAccumulator;
-        if (due <= 0)
-            return;
-
-        if (due == 1 || !Cpu.Rdy)
-        {
-            CpuCycleAccumulator -= 1.0;
-            Cpu.Clock();
-            return;
-        }
-
-        long ran = Cpu.RunCyclesAtLeast(due);
-        CpuCycleAccumulator -= ran > 0 ? ran : 1.0;
-    }
 
     #region Peripherals and memory
 

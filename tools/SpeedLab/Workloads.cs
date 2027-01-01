@@ -146,9 +146,9 @@ internal static class Workloads
     /// Random instructions with addresses that are mostly I/O registers and the memory that the VIC reads, and with
     /// short loops, which the CPU compiles: for the order of the accesses in a frame.
     /// </summary>
-    private static Workload IoCode(int seed, Action<C64>? setup = null) => new()
+    private static Workload IoCode(int seed, Action<C64>? setup = null, string suffix = "-ntsc") => new()
     {
-        Id = $"iocode-{seed}" + (setup is null ? "" : "-ntsc"),
+        Id = $"iocode-{seed}" + (setup is null ? "" : suffix),
         HashFrames = 300,
         Create = () =>
         {
@@ -395,6 +395,20 @@ internal static class Workloads
         c.CustomFrequencyMhz = 100;
     }
 
+    private static readonly double[] TurboMhz = [100, 20, 4, 1000, 33.3, 16, 2, 0.5];
+
+    /// <summary>I/O code on a CPU with a clock of its own.</summary>
+    private static Workload IoTurbo(int seed)
+    {
+        double mhz = TurboMhz[seed % TurboMhz.Length];
+        return IoCode(seed, c =>
+        {
+            c.ClockScalingMode = ClockScalingMode.CpuOnly;
+            c.UseCustomFrequency = true;
+            c.CustomFrequencyMhz = mhz;
+        }, FormattableString.Invariant($"-{mhz}mhz"));
+    }
+
     /// <summary>The workloads of the measurements.</summary>
     public static readonly Workload[] Bench =
     [
@@ -429,6 +443,7 @@ internal static class Workloads
         .. Enumerable.Range(1, 24).Select(i => IoCode(i)),
         .. Enumerable.Range(25, 4).Select(i => IoCode(i, Ntsc)),
         .. Enumerable.Range(1, 16).Select(DriveCode),
+        .. Enumerable.Range(40, 24).Select(IoTurbo),
     ];
 
     public static IEnumerable<Workload> All => Bench.Concat(Exact);

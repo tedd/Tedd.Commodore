@@ -215,7 +215,7 @@ public sealed class C128 : CommodoreMachine
             Cpu.Rdy = !Vic.Ba;
             Cpu.Irq = irq;
             Cpu.Nmi = nmi;
-            ClockScaled8502();
+            ClockScaledCpu(CpuRatio * (Vic.FastMode ? 2.0 : 1.0));
             if (Mmu.Z80Active && Cpu.AtInstructionBoundary)
             {
                 _z80Running = true;
@@ -228,29 +228,6 @@ public sealed class C128 : CommodoreMachine
         Audio.Clock();
         Vdc.Clock();
         ClockPeripherals();
-    }
-
-    private void ClockScaled8502()
-    {
-        double mult = SpeedMultiplier * (Vic.FastMode ? 2.0 : 1.0);
-        CpuCycleAccumulator += mult;
-        double maxCap = Math.Max(16.0, mult * 64.0);
-        if (CpuCycleAccumulator > maxCap)
-            CpuCycleAccumulator = maxCap;
-
-        long due = (long)CpuCycleAccumulator;
-        if (due <= 0)
-            return;
-
-        if (due == 1 || !Cpu.Rdy)
-        {
-            CpuCycleAccumulator -= 1.0;
-            Cpu.Clock();
-            return;
-        }
-
-        long ran = Cpu.RunCyclesAtLeast(due);
-        CpuCycleAccumulator -= ran > 0 ? ran : 1.0;
     }
 
     /// <inheritdoc />

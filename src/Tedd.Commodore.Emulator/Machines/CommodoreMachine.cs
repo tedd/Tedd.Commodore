@@ -97,6 +97,12 @@ public abstract partial class CommodoreMachine
     /// <summary>Fractional CPU cycle accumulator used when <see cref="IsCpuFrequencyScaled"/> is active.</summary>
     protected double CpuCycleAccumulator;
 
+    /// <summary>
+    /// CPU cycles per system cycle when <see cref="IsCpuFrequencyScaled"/>. From 16 on it is a multiple of 2^-20, so that
+    /// sums of it are exact and the CPU can run ahead for many system cycles.
+    /// </summary>
+    private protected double CpuRatio { get; private set; } = 1.0;
+
     /// <summary>True when <see cref="ClockScalingMode.CpuOnly"/> custom frequency scaling differs from 1x.</summary>
     protected bool IsCpuFrequencyScaled { get; private set; }
 
@@ -231,6 +237,7 @@ public abstract partial class CommodoreMachine
         IsCpuFrequencyScaled = _useCustomFrequency
             && _clockScalingMode == ClockScalingMode.CpuOnly
             && Math.Abs(mult - 1.0) > 1e-9;
+        CpuRatio = mult >= MinimumLeadRatio ? Math.Round(mult * (1 << 20)) / (1 << 20) : mult;
 
         if (Audio is not null)
         {
@@ -252,6 +259,32 @@ public abstract partial class CommodoreMachine
 
     /// <summary>Advances the whole machine by one system cycle.</summary>
     public abstract void Clock();
+
+    /// <summary>One system cycle of a CPU that does <paramref name="ratio"/> cycles in it.</summary>
+    private protected void ClockScaledCpu(double ratio)
+    {
+        CpuCycleAccumulator += ratio;
+        double maxCap = Math.Max(16.0, ratio * MaxDueCycles);
+        if (CpuCycleAccumulator > maxCap)
+            CpuCycleAccumulator = maxCap;
+
+        long due = (long)CpuCycleAccumulator;
+        if (due <= 0)
+            return;
+
+        if (due == 1 || !Cpu.Rdy)
+        {
+            CpuCycleAccumulator -= 1.0;
+            Cpu.Clock();
+            return;
+        }
+
+        long ran = Cpu.RunCyclesAtLeast(due);
+        CpuCycleAccumulator -= ran > 0 ? ran : 1.0;
+    }
+
+    /// <summary>While the VIC holds the CPU, its cycles collect up to those of this number of system cycles.</summary>
+    private const double MaxDueCycles = 64.0;
 
     /// <summary>The parts of a cycle both machines share: CIA TOD ticks, the 1541 at its own clock, the cycle counter.</summary>
     protected void ClockPeripherals()

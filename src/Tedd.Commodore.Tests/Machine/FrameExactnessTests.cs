@@ -190,6 +190,59 @@ public class FrameExactnessTests
     public void Fast_Loops_Match_The_Cycle_Path(string name, string source) =>
         CompareFrames(Assembler.Assemble(LoopFrame + "\n" + source), _ => { }, 80);
 
+    [TestCase("code over the end of the memory", """
+        main:   sei
+                ldx #6
+        copy:   lda tail,x
+                sta $02,x
+                dex
+                bpl copy
+                lda #$AD                ; $FFFD: LDA $3412, then PC goes round to the port: RLA $2035 at $0000
+                sta $FFFD
+                lda #$12
+                sta $FFFE
+                lda #$34
+                sta $FFFF
+        again:  inc $2035
+                jmp $FFFD
+        tail:   .byte $20, $4C, <again, >again, 0, 0, 0
+        """)]
+    public void Code_In_Special_Places_Matches_The_Cycle_Path(string name, string source) =>
+        CompareFrames(Assembler.Assemble(LoopFrame + "\n" + source), _ => { }, 20);
+
+    private static void Turbo(C64 machine, double mhz)
+    {
+        machine.ClockScalingMode = ClockScalingMode.CpuOnly;
+        machine.UseCustomFrequency = true;
+        machine.CustomFrequencyMhz = mhz;
+    }
+
+    [Test]
+    public void A_Cpu_With_Its_Own_Clock_Matches_The_Cycle_Path([Values(0.5, 2, 20, 100, 1000)] double mhz, [Values(0x3F, 0x02)] int chips)
+    {
+        var program = Assemble("chaos.asm");
+        CompareFrames(program, c =>
+        {
+            Turbo(c, mhz);
+            c.Memory.Ram[program.Labels["seedlo"]] = 99;
+            c.Memory.Ram[program.Labels["seedhi"]] = 7;
+            c.Memory.Ram[program.Labels["regmsk"]] = (byte)chips;
+        }, 25);
+    }
+
+    [Test]
+    public void Floating_Bits_Of_The_Data_Bus_Match_The_Cycle_Path([Values(0.5, 0.985248, 4, 50)] double mhz) =>
+        CompareFrames(Assembler.Assemble(LoopFrame + "\n" + """
+        main:   ldx #0
+        loop:   lda $D800,x
+                eor $DE00,x
+                adc $3000,x
+                sta $3000,x
+                inx
+                bne loop
+                jmp main
+        """), c => Turbo(c, mhz), 25);
+
     private sealed class Observer : ExpansionDevice
     {
         public readonly System.Collections.Generic.List<(long, int, byte, byte, byte)> Seen = new();

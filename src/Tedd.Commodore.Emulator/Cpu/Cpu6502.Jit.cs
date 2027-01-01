@@ -352,6 +352,11 @@ public sealed partial class Cpu6502
         byte[]? p1Arr = page1 >= 0 ? readPages[page1] : null;
         int p1Bias = page1 >= 0 ? readBiases[page1] : 0;
 
+        // Nothing to compile: the same address asks again and again, so this answer must be cheap.
+        if (!TryReadCodeByte(startPc, page0, p0Arr, p0Bias, page1, p1Arr, p1Bias, out byte firstOp)
+            || !TryDecodeInstruction(startPc, firstOp, page0, p0Arr, p0Bias, page1, p1Arr, p1Bias, out _, out _))
+            return null;
+
         int regionMinBound = page0 << 8;
         int regionMaxBound = page1 >= 0 ? (((page1 + 1) << 8) - 1) : (((page0 + 1) << 8) - 1);
 
