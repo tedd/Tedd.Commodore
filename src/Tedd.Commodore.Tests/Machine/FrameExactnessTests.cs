@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using NUnit.Framework;
+using Tedd.Commodore.Emulator.C128;
 using Tedd.Commodore.Emulator.C64;
 using Tedd.Commodore.Emulator.Machines;
 using Tedd.Commodore.Emulator.Tools;
@@ -38,7 +39,7 @@ public class FrameExactnessTests
         return c64;
     }
 
-    private static void AssertEqual(C64 expected, C64 actual, string where)
+    private static void AssertEqual(CommodoreMachine expected, CommodoreMachine actual, string where)
     {
         int width = expected.Vic.CurrentFrameWidth;
         var a = expected.Vic.Frame.AsSpan(0, width * expected.Vic.CurrentFrameHeight);
@@ -60,8 +61,8 @@ public class FrameExactnessTests
         }
         for (int i = 0x19; i < 0x1D; i++)
             Assert.That(actual.Sid.Peek(i), Is.EqualTo(expected.Sid.Peek(i)), $"{where}: SID register {i:X2}");
-        Assert.That(actual.Memory.Ram.AsSpan().SequenceEqual(expected.Memory.Ram), Is.True, where + ": RAM");
-        Assert.That(actual.Memory.ColorRam.AsSpan().SequenceEqual(expected.Memory.ColorRam), Is.True, where + ": color RAM");
+        Assert.That(actual.Ram.AsSpan().SequenceEqual(expected.Ram), Is.True, where + ": RAM");
+        Assert.That(actual.ColorRam.AsSpan().SequenceEqual(expected.ColorRam), Is.True, where + ": color RAM");
 
         Span<short> s = stackalloc short[2048], t = stackalloc short[2048];
         int n = expected.Audio.Read(s), m = actual.Audio.Read(t);
@@ -210,7 +211,7 @@ public class FrameExactnessTests
     public void Code_In_Special_Places_Matches_The_Cycle_Path(string name, string source) =>
         CompareFrames(Assembler.Assemble(LoopFrame + "\n" + source), _ => { }, 20);
 
-    private static void Turbo(C64 machine, double mhz)
+    private static void Turbo(CommodoreMachine machine, double mhz)
     {
         machine.ClockScalingMode = ClockScalingMode.CpuOnly;
         machine.UseCustomFrequency = true;
@@ -242,6 +243,146 @@ public class FrameExactnessTests
                 bne loop
                 jmp main
         """), c => Turbo(c, mhz), 25);
+
+    // Everything that is special in a C128: two banks of RAM, the 2 MHz mode, the VDC, the Z80, a moved zero page.
+    private const string C128Program = """
+                *= $0A00
+        start:  sei
+                lda #$3E
+                sta $FF00
+                lda #$0D                ; common RAM: the first and the last 4K
+                sta $D506
+                lda #$3E
+                sta $D501
+                lda #$7E
+                sta $D502
+                lda #<irq
+                sta $FFFE
+                lda #>irq
+                sta $FFFF
+                lda #$7F
+                sta $DC0D
+                lda #$1B
+                sta $D011
+                lda #$01
+                sta $D01A
+                sta $D015
+                cli
+        main:   ldx #0
+        copy:   sta $FF02
+                lda $4000,x
+                adc $D012
+                sta $4000,x
+                sta $FF01
+                sta $0400,x
+                sta $D800,x
+                sta $3000,x             ; a character set of the VIC
+                inx
+                bne copy
+                lda #$12
+                sta $D600
+                lda $30
+                sta $D601
+                lda #$1F
+                sta $D600
+        wait:   inc $34
+                bit $D600
+                bpl wait
+                sta $D601
+                inx
+                cpx #40
+                bne wait
+                lda #1
+                sta $D030
+                ldy #0
+        fast:   inc $31
+                lda $D012
+                sta $3000,y
+                iny
+                bne fast
+                lda $D600
+                sta $32
+                lda #0
+                sta $D030
+                lda #$B0                ; the Z80 works and gives the bus back
+                sta $D505
+                nop
+                inc $30
+                lda $30
+                and #$3F
+                ora #$10
+                ldx #0
+                stx $D508
+                sta $D507               ; another zero page
+                inc $33
+                ldx #0
+                stx $D507
+                jmp main
+        irq:    pha
+                txa
+                pha
+                inc $D020
+                lda $D012
+                adc #37
+                sta $D012
+                lda $D018
+                eor #$04
+                ora #$18
+                sta $D018
+                lsr $D019
+                pla
+                tax
+                pla
+                rti
+        """;
+
+    private static C128 Machine128(AssemblyResult program)
+    {
+        var kernal = new byte[C128RomSet.KernalSize];
+        // The Z80 starts the 8502; each time it gets the bus back it writes to the RAM and to the border.
+        ReadOnlySpan<byte> bios = [0x21, 0x00, 0x50, 0x01, 0x20, 0xD0, 0xED, 0x79, 0x34, 0x23, 0x3C, 0xFE, 0x20, 0x20, 0xF7, 0x01, 0x05, 0xD5, 0x3E, 0xB1, 0xED, 0x79, 0x18, 0xE8];
+        bios.CopyTo(kernal.AsSpan(C128RomSet.Z80BiosOffset));
+        kernal[0x2000] = 0x4C;                          // JMP $E000
+        kernal[0x2002] = 0xE0;
+        kernal[0x3FFD] = 0xE0;
+        var c128 = new C128(new C128RomSet(new byte[C128RomSet.BasicHalfSize], new byte[C128RomSet.BasicHalfSize], kernal, new byte[C128RomSet.CharSize],
+            new byte[RomSet.BasicSize], new byte[RomSet.KernalSize], null, "", "empty"));
+        for (int i = 0; i < 2000 || c128.Z80Active || !c128.Cpu.AtInstructionBoundary; i++) c128.Clock();
+        program.CopyTo(c128.Memory.Ram);
+        c128.Cpu.PC = program.Labels["start"];
+        return c128;
+    }
+
+    [Test]
+    public void C128_Matches_The_Cycle_Path([Values(0, 0.5, 4, 20, 100)] double mhz)
+    {
+        var program = Assembler.Assemble(C128Program);
+        C128 reference = Machine128(program), machine = Machine128(program);
+        if (mhz != 0)
+        {
+            Turbo(reference, mhz);
+            Turbo(machine, mhz);
+        }
+        bool done = false, z80 = false;
+        reference.Vic.FrameCompleted += () => done = true;
+        for (int f = 0; f < 50; f++)
+        {
+            for (done = false; !done;)
+            {
+                reference.Clock();
+                z80 |= reference.Z80Active;
+            }
+            machine.RunFrame();
+            string where = $"frame {f}";
+            AssertEqual(reference, machine, where);
+            Assert.That(machine.Z80.ToString(), Is.EqualTo(reference.Z80.ToString()), where);
+            Assert.That(machine.Vdc.Ram.AsSpan().SequenceEqual(reference.Vdc.Ram), Is.True, where + ": VDC RAM");
+            Assert.That(machine.Vdc.Frame.AsSpan().SequenceEqual(reference.Vdc.Frame), Is.True, where + ": VDC picture");
+            Assert.That((machine.Vdc.RasterLine, machine.Vdc.Ready), Is.EqualTo((reference.Vdc.RasterLine, reference.Vdc.Ready)), where);
+        }
+        Assert.That(z80, Is.True, "the Z80 never ran");
+        Assert.That(machine.Cpu.Jammed, Is.False);
+    }
 
     private sealed class Observer : ExpansionDevice
     {
