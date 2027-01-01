@@ -81,6 +81,35 @@ Selective clock scaling (`CommodoreMachine.VideoStandard`, `UseCustomFrequency`,
 * When `UseCustomFrequency` is `true` in `ClockScalingMode.CpuOnly`, VIC-II, SID, CIAs and the 1541 remain at the active PAL/NTSC system clock while the active CPU accumulates `FrequencyMhz / DefaultFrequencyMhz` cycles per system cycle (skipping CPU ticks when `< 1x`, or running register-resident bursts on `IPagedBus` via `Cpu6502.RunCyclesAtLeast` when `> 1x` with immediate `IoAccessed` interrupt/bank-switch refresh).
 * In `ClockScalingMode.WholeMachine`, all chips advance in 1:1 cycle lockstep while `TargetFrameRate` and `SidResampler.SetClockFrequency` scale proportionally by `SpeedMultiplier`.
 
+### `RunFrame()`: the same machine, not cycle by cycle
+
+`Clock()` is the definition of the timing and the reference. `RunFrame()` (`CommodoreMachine.Frame.cs`) gives the same
+state at the end of the frame, bit for bit (pixels, samples, registers, RAM, cycle counts), but lets one part of the
+machine run while the others wait:
+
+* **The CPU leads, the chips lag.** The CPU runs whole instructions (`Cpu6502.RunFastPagedBurst`, with hot loops
+  compiled to .NET code) up to a horizon: the first cycle in which a chip can change RDY, IRQ or NMI. Before a CPU
+  access to a chip, that chip catches up to the cycle of the access.
+* **Write guard.** The VIC reads the video matrix, colour RAM and sprites while BA stops the CPU, but the character
+  generator and the bitmap while the CPU runs. The pages of these two are not in the write table of the CPU
+  (`SetWriteGuard`): a write to them brings the VIC up to date first. The guard moves with $D018, $D011 and the VIC bank.
+* **Chips in blocks.** `VicII.Run` does the accesses, the counters and the pixels of a span of a raster line one kind after
+  the other (`VicII.Span.cs`); `Sid6581.Run` renders up to 256 cycles (`Sid6581.Batch.cs`); `Cia6526` and
+  `Via6522` count many cycles at once.
+* **1541.** The drive CPU runs ahead of its disk mechanics and VIAs in the same way; the drive and the computer meet when
+  one of them touches the IEC bus.
+* **CPU with a clock of its own** (`CpuOnly`) from 16 times the system clock: the CPU runs ahead through many system
+  cycles. The ratio is a multiple of 2^-20 so that the number of CPU cycles does not depend on the size of the steps.
+* **C128.** The 8502 leads at 1 and 2 MHz; the Z80 and a faster 8502 follow cycle by cycle while SID, CIAs and the VDC
+  lag.
+
+`RunFrame()` uses `Clock()` when something looks at single cycles (`CanLag`): a monitor or an access tracker on the CPU, or
+an expansion device that is more than a ROM cartridge. In the library for netstandard2.1 the vector code is absent; the results are the same.
+
+To change a chip: change `Clock()` first, then the block version, then compare the two. `FrameExactnessTests` does this
+with programs that access the chips at random cycles; `tools/SpeedLab` has more workloads, a comparison with an older
+build, and `diff`, which names the first field that differs.
+
 ## C64 memory map — `Tedd.Commodore.Emulator.C64.C64Memory : IBus, IVicMemory`
 
 Implements the PLA. Inputs: 6510 port bits LORAM/HIRAM/CHAREN (with pull-ups when configured as inputs),
@@ -616,8 +645,10 @@ in common RAM is forced to bank 0; the high bytes read with bits 4-7 set. Versio
 
 ### Memory — `C128Memory : IBus, IVicMemory`
 
-256-entry page tables (read source array + offset, write target array + offset, kind) rebuilt from the MMU, the 8502
-port and the cartridge lines; a memory access is one table lookup. Rules: RAM from the CR bank with the common area
+256-entry page tables (read source array + offset, write target array + offset, kind) made from the MMU, the 8502
+port and the cartridge lines; a memory access is one table lookup. The KERNAL and BASIC change the CR all the time, thus
+there is one set of tables for each CR value (C64 mode: for each value of the port lines), made at its first use;
+a change of RCR, P0/P1, the mode or the expansion port makes all sets invalid. Rules: RAM from the CR bank with the common area
 always in bank 0; page 0 / page 1 relocated to P0 / P1 and the target pages appear in their place (exchange); the 8502
 port is always $0000/$0001; $FF00-$FF04 are the MMU in C128 mode; I/O when CR bit 0 = 0: VIC $D000-$D3FF, SID
 $D400-$D4FF, MMU $D500-$D50B (C128 mode only), VDC $D600/$D601, $D700 open, colour RAM $D800-$DBFF (1K bank chosen by
@@ -667,7 +698,8 @@ register; R31 accesses RAM at R18/R19 and increments it (ready drops for 43 cycl
 writing R30 runs a block fill (R31 value) or copy (R24 bit 7, source R32/R33) of R30 bytes (0 = 256) and updates the
 addresses (busy 0.66 / 1.2 cycles per byte, VICE's numbers). Unused register bits read as 1 (`ReadMask`), R16/R17 are
 read-only. Timing: a 16.16 fixed point accumulator adds 16 MHz / 985 248 Hz dots per cycle; a line is (R0 + 1) * 8
-dots, a frame (R4 + 1) * char height + R5 lines; the picture is rendered when the frame wraps. Rendering: text from
+dots, a frame (R4 + 1) * char height + R5 lines; the picture is rendered when the frame wraps. Only rows with changes
+since the last picture are drawn, thus `Frame` is for reading only. Rendering: text from
 R12/R13 (+ R27 per row) with attributes from R20/R21 when R25 bit 6 is set (bits 0-3 colour, 4 blink, 5 underline at
 R29, 6 reverse, 7 alternate set = +256), character data at R28 bits 5-7 x $2000 with 16 (or 32 for tall characters)
 bytes per glyph, R22 total/displayed width with semi-graphics (R25 bit 5) repeating the last pixel, double width
