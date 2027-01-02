@@ -1,10 +1,10 @@
 @page "/"
 @using Tedd.Commodore.Web.Components
 
-<PageTitle>Tedd.CommodoreEmulator - a cycle-exact Commodore 64 and 128 emulator in C#</PageTitle>
+<PageTitle>Tedd.Commodore - a cycle-exact Commodore 64 and 128 emulator in C#</PageTitle>
 
 <section class="hero" id="top">
-    <h1>Tedd.CommodoreEmulator</h1>
+    <h1>Tedd.Commodore</h1>
     <p class="tagline">A cycle-exact Commodore 64 and Commodore 128 emulator in C#</p>
     <p class="lead">
         Every chip is clocked one system cycle at a time: no "run N cycles" shortcuts, no per-scanline
@@ -75,12 +75,12 @@
         <div class="card">
             <h3>Windows desktop (WPF)</h3>
             <p>Self-contained x64 build with the debugger, memory viewer and configurable key bindings.</p>
-            <p><a class="btn btn-accent" href="https://github.com/tedd/Tedd.Commodore/releases/latest/download/Tedd.CommodoreEmulator-win-x64.zip">Tedd.CommodoreEmulator-win-x64.zip</a>
+            <p><a class="btn btn-accent" href="https://github.com/tedd/Tedd.Commodore/releases/latest/download/Tedd.Commodore-win-x64.zip">Tedd.Commodore-win-x64.zip</a>
                 <a class="btn" href="https://github.com/tedd/Tedd.Commodore/releases/latest" target="_blank" rel="noopener">All releases</a></p>
         </div>
         <div class="card">
             <h3>Source code</h3>
-            <p>C# / .NET, MIT licensed. Build with <code>dotnet build src/Tedd.CommodoreEmulator.sln</code>.</p>
+            <p>C# / .NET, MIT licensed. Build with <code>dotnet build</code> in the <code>src</code> directory.</p>
             <p><a class="btn" href="https://github.com/tedd/Tedd.Commodore" target="_blank" rel="noopener">github.com/tedd/Tedd.Commodore</a></p>
         </div>
     </div>
@@ -104,7 +104,11 @@
         </div>
         <div class="card">
             <h3>Set up</h3>
-            <p>With the .NET 11 SDK installed:</p>
+            <p>Download <code>c64dev</code> (self-contained, no .NET installation necessary) and extract it:</p>
+            <p><a class="btn btn-accent" href="https://github.com/tedd/Tedd.Commodore/releases/latest/download/c64dev-win-x64.zip">c64dev-win-x64.zip</a>
+                <a class="btn" href="https://github.com/tedd/Tedd.Commodore/releases/latest/download/c64dev-linux-x64.tar.gz">c64dev-linux-x64.tar.gz</a></p>
+            <p>Or, with the .NET 11 SDK, install it from
+                <a href="https://www.nuget.org/packages/Tedd.Commodore.DevTools.Cli" target="_blank" rel="noopener">NuGet</a>:</p>
             <pre>dotnet tool install -g Tedd.Commodore.DevTools.Cli
 c64dev fetch-openroms
 claude mcp add c64dev -- c64dev mcp</pre>

@@ -48,8 +48,14 @@
 
     <h2 id="setup">1. Set up the development environment</h2>
     <ol>
-        <li>Install the <a href="https://dotnet.microsoft.com/download">.NET 11 SDK</a> (Windows, Linux or macOS).</li>
-        <li>Install the tool:
+        <li>Download <code>c64dev</code> (self-contained: no .NET installation is necessary), extract it and put its
+            directory on the <code>PATH</code>, or use the full path of the program in the commands below:
+            <ul>
+                <li>Windows x64: <a href="https://github.com/tedd/Tedd.Commodore/releases/latest/download/c64dev-win-x64.zip">c64dev-win-x64.zip</a></li>
+                <li>Linux x64: <a href="https://github.com/tedd/Tedd.Commodore/releases/latest/download/c64dev-linux-x64.tar.gz">c64dev-linux-x64.tar.gz</a></li>
+            </ul>
+            Alternative, also for macOS: install the <a href="https://dotnet.microsoft.com/download">.NET 11 SDK</a>, then
+            the package <a href="https://www.nuget.org/packages/Tedd.Commodore.DevTools.Cli">Tedd.Commodore.DevTools.Cli</a>:
             <pre><code>dotnet tool install -g Tedd.Commodore.DevTools.Cli</code></pre></li>
         <li>Get ROM images. Free OpenROMs (Commodore 64 only, no disk drive):
             <pre><code>c64dev fetch-openroms</code></pre>
@@ -60,14 +66,17 @@
 claude mcp add c128dev -- c64dev mcp --machine c128</code></pre>
             or, in a JSON configuration (Claude Desktop, Cursor, VS Code and others):
             <pre><code>{ "mcpServers": { "c64dev": { "command": "c64dev", "args": ["mcp"] } } }</code></pre></li>
-        <li>Optional: the assembler <code>c64asm</code> for <code>.prg</code> files on disk:
+        <li>Optional: the assembler <code>c64asm</code> for <code>.prg</code> files on disk
+            (package <a href="https://www.nuget.org/packages/Tedd.Commodore.Assembler.Cli">Tedd.Commodore.Assembler.Cli</a>, .NET 11 SDK necessary):
             <pre><code>dotnet tool install -g Tedd.Commodore.Assembler.Cli</code></pre></li>
     </ol>
     <p>Without MCP: <code>c64dev tools</code> lists the tools, <code>c64dev call &lt;tool&gt; '&lt;json&gt;'</code> calls
         one, <code>c64dev script &lt;file&gt;</code> calls many on one machine, and <code>c64dev serve</code> gives
         <code>POST http://localhost:6464/tools/&lt;name&gt;</code>.</p>
-    <p>A machine with picture and sound: start the SDL2 front-end with <code>Tedd.Commodore.Sdl --mcp-port 6464</code>
-        or the Windows program with <code>--mcp-port 6464</code> (or its menu <em>Tools &gt; AI Developer Tools
+    <p>A machine with picture and sound: start the SDL2 front-end
+        (<a href="https://github.com/tedd/Tedd.Commodore/releases/latest/download/Tedd.Commodore-sdl-win-x64.zip">Windows</a>,
+        <a href="https://github.com/tedd/Tedd.Commodore/releases/latest/download/Tedd.Commodore-sdl-linux-x64.tar.gz">Linux</a>) with <code>Tedd.Commodore.Sdl --mcp-port 6464</code>
+        or the <a href="https://github.com/tedd/Tedd.Commodore/releases/latest/download/Tedd.Commodore-win-x64.zip">Windows program</a> with <code>--mcp-port 6464</code> (or its menu <em>Tools &gt; AI Developer Tools
         Server</em>), then connect to <code>http://localhost:6464/mcp</code>. The server listens on the loopback
         interface only. The emulator in the web page has no tool server.</p>
 

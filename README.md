@@ -1,4 +1,4 @@
-# Tedd.CommodoreEmulator
+# Tedd.Commodore
 
 A cycle-exact Commodore 64 and Commodore 128 emulator written in C# (.NET 11), with a real 1541 disk drive
 emulation and several front-ends: two Windows desktop apps (WPF and .NET MAUI), a browser build (Blazor WebAssembly),
@@ -88,6 +88,9 @@ C128 programs: assembly and binary injection, breakpoints, watchpoints and raste
 instruction trace in assembly syntax with the cycles and the memory before and after each instruction, cycle-exact
 `call` / `measure` / `profile`, a log of SID, VIC-II and CIA register writes, CPU, memory, sprite, character set and
 chip register access, keyboard and joystick input, and screenshots.
+
+Without the .NET SDK, download the self-contained program: [c64dev-win-x64.zip](https://github.com/tedd/Tedd.Commodore/releases/latest/download/c64dev-win-x64.zip) or
+[c64dev-linux-x64.tar.gz](https://github.com/tedd/Tedd.Commodore/releases/latest/download/c64dev-linux-x64.tar.gz). With the .NET 11 SDK:
 
 ```bash
 dotnet tool install -g Tedd.Commodore.DevTools.Cli
@@ -185,4 +188,4 @@ The libraries (`Tedd.Commodore.Emulator`, `Tedd.Commodore.Hosting`, `Tedd.Commod
 MIT (see LICENSE). Test data under `src/Tedd.Commodore.Tests/TestData` has its own licenses (see the README there).
 
 Commodore, Commodore 64, Commodore 128, VIC-II, SID and 1541 are trademarks of their respective owners.
-Tedd.CommodoreEmulator is an independent project and is not affiliated with or endorsed by them.
+Tedd.Commodore is an independent project and is not affiliated with or endorsed by them.

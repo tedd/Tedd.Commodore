@@ -10,7 +10,11 @@ keyboard, and take screenshots.
 
 ## Install
 
-Necessary: the .NET 11 SDK.
+Self-contained downloads (no .NET installation is necessary):
+[c64dev-win-x64.zip](https://github.com/tedd/Tedd.Commodore/releases/latest/download/c64dev-win-x64.zip),
+[c64dev-linux-x64.tar.gz](https://github.com/tedd/Tedd.Commodore/releases/latest/download/c64dev-linux-x64.tar.gz).
+
+Or as a .NET tool. Necessary: the .NET 11 SDK.
 
 ```
 dotnet tool install -g Tedd.Commodore.DevTools.Cli

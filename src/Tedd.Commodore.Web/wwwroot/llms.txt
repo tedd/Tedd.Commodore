@@ -9,8 +9,14 @@ follows, then read the guide.
 
 ## Set up the development environment
 
-1. Install the .NET 11 SDK: https://dotnet.microsoft.com/download
-2. Install the tool: `dotnet tool install -g Tedd.Commodore.DevTools.Cli` (command `c64dev`)
+1. Download `c64dev` (self-contained: no .NET installation is necessary), extract it and put its directory on the `PATH`:
+   - Windows x64: https://github.com/tedd/Tedd.Commodore/releases/latest/download/c64dev-win-x64.zip
+   - Linux x64: https://github.com/tedd/Tedd.Commodore/releases/latest/download/c64dev-linux-x64.tar.gz
+     (the program is `c64dev-linux-x64/c64dev` in the archive)
+   If the directory is not on the `PATH`, write the full path of the program in place of `c64dev` below.
+2. Alternative to step 1, also for macOS: install the .NET 11 SDK (https://dotnet.microsoft.com/download), then
+   `dotnet tool install -g Tedd.Commodore.DevTools.Cli`
+   (package: https://www.nuget.org/packages/Tedd.Commodore.DevTools.Cli)
 3. Get ROM images: `c64dev fetch-openroms` (free OpenROMs, C64 only, no disk drive), or give original Commodore ROM
    images with `--roms <directory>` or the `C64_ROMS` / `C128_ROMS` environment variables.
 4. Connect an MCP client: `claude mcp add c64dev -- c64dev mcp`
@@ -18,7 +24,9 @@ follows, then read the guide.
    For a Commodore 128 add the arguments `--machine c128` (original C128 ROMs are necessary).
 5. Without MCP: `c64dev tools` lists the tools, `c64dev call <tool> '<json>'` calls one,
    `c64dev script <file>` calls many on one machine, `c64dev serve` gives `POST http://localhost:6464/tools/<name>`.
-6. Optional assembler for `.prg` files on disk: `dotnet tool install -g Tedd.Commodore.Assembler.Cli` (command `c64asm`).
+6. Optional assembler for `.prg` files on disk (.NET 11 SDK necessary):
+   `dotnet tool install -g Tedd.Commodore.Assembler.Cli` (command `c64asm`,
+   package: https://www.nuget.org/packages/Tedd.Commodore.Assembler.Cli)
 
 ## How to use the tools
 
@@ -47,6 +55,15 @@ follows, then read the guide.
 - Example project made with these tools (game source, build pipeline, manual for agents):
   https://github.com/tedd/Tedd.KernalCity
 
+## Downloads
+
+- [c64dev for Windows x64](https://github.com/tedd/Tedd.Commodore/releases/latest/download/c64dev-win-x64.zip)
+- [c64dev for Linux x64](https://github.com/tedd/Tedd.Commodore/releases/latest/download/c64dev-linux-x64.tar.gz)
+- [Windows desktop emulator (WPF)](https://github.com/tedd/Tedd.Commodore/releases/latest/download/Tedd.Commodore-win-x64.zip)
+- [SDL2 emulator for Windows x64](https://github.com/tedd/Tedd.Commodore/releases/latest/download/Tedd.Commodore-sdl-win-x64.zip)
+- [SDL2 emulator for Linux x64](https://github.com/tedd/Tedd.Commodore/releases/latest/download/Tedd.Commodore-sdl-linux-x64.tar.gz)
+- [All release files](https://github.com/tedd/Tedd.Commodore/releases/latest)
+
 ## Documents
 
 - [Guide for AI agents: setup, all tools, work procedures, limits](https://tedd.no/Tedd.Commodore/ai-devtools.md)
@@ -59,6 +76,6 @@ follows, then read the guide.
 ## A live machine
 
 The desktop front-ends serve the same tools for the machine in their window (picture and sound, and a person can
-use it at the same time): start `Tedd.Commodore.Sdl --mcp-port 6464` or the Windows program with
+use it at the same time; files: see Downloads): start `Tedd.Commodore.Sdl --mcp-port 6464` or the Windows program with
 `--mcp-port 6464` (or its menu Tools > AI Developer Tools Server), then connect to `http://localhost:6464/mcp`.
 The emulator in the web page (WebAssembly) has no tool server.

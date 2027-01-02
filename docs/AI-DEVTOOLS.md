@@ -15,6 +15,15 @@ The tools are served through the Model Context Protocol (MCP). Each tool describ
 
 ### 1.1 Install
 
+Download `c64dev` (self-contained: no .NET installation is necessary), extract it and put its directory on the `PATH`,
+or use the full path of the program in place of `c64dev`:
+
+* Windows x64: https://github.com/tedd/Tedd.Commodore/releases/latest/download/c64dev-win-x64.zip
+* Linux x64: https://github.com/tedd/Tedd.Commodore/releases/latest/download/c64dev-linux-x64.tar.gz
+
+Or install the NuGet packages
+[Tedd.Commodore.DevTools.Cli](https://www.nuget.org/packages/Tedd.Commodore.DevTools.Cli) and
+[Tedd.Commodore.Assembler.Cli](https://www.nuget.org/packages/Tedd.Commodore.Assembler.Cli).
 Necessary: the .NET 11 SDK (https://dotnet.microsoft.com/download). Windows, Linux and macOS are supported.
 
 ```
@@ -80,6 +89,11 @@ Tedd.Commodore.Sdl --mcp-port 6464          (SDL2 front-end, Windows/Linux/macOS
 Tedd.Commodore.GUI --mcp-port 6464          (WPF front-end; or Tools > AI Developer Tools Server (MCP))
 claude mcp add --transport http c64 http://localhost:6464/mcp
 ```
+
+Downloads of the front-ends:
+[WPF, Windows x64](https://github.com/tedd/Tedd.Commodore/releases/latest/download/Tedd.Commodore-win-x64.zip),
+[SDL2, Windows x64](https://github.com/tedd/Tedd.Commodore/releases/latest/download/Tedd.Commodore-sdl-win-x64.zip),
+[SDL2, Linux x64](https://github.com/tedd/Tedd.Commodore/releases/latest/download/Tedd.Commodore-sdl-linux-x64.tar.gz).
 
 A headless machine as an HTTP server: `c64dev serve --port 6464`.
 

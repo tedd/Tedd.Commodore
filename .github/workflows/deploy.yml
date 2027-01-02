@@ -1,8 +1,8 @@
-# Builds, tests and deploys Tedd.CommodoreEmulator.
+# Builds, tests and deploys Tedd.Commodore.
 #
 # Triggered by pushes to the "deploy" branch (and manually). Produces:
 #   * a GitHub Release "build-<run>" (marked latest) with the self-contained Windows WPF build
-#     (Tedd.CommodoreEmulator-win-x64.zip), the SDL2 front-end for Windows and Linux, the Unity package and the NuGet
+#     (Tedd.Commodore-win-x64.zip), the SDL2 front-end and c64dev for Windows and Linux, the Unity package and the NuGet
 #     packages of the libraries (built by library.yml)
 #   * the Blazor WebAssembly site published to GitHub Pages (Settings > Pages > Source must be "GitHub Actions")
 # The same push runs nuget-publish.yml, which publishes the library packages to nuget.org. Pushes to master deploy nothing.
@@ -69,6 +69,8 @@ jobs:
         run: dotnet publish src/Tedd.Commodore.GUI/Tedd.Commodore.GUI.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:DebugType=none -o publish/win-x64
       - name: Publish SDL2 front-end (Windows)
         run: dotnet publish src/Tedd.Commodore.Sdl/Tedd.Commodore.Sdl.csproj -c Release -r win-x64 --self-contained true -p:DebugType=none -o publish/sdl-win-x64
+      - name: Publish c64dev (Windows, self-contained)
+        run: dotnet publish src/Tedd.Commodore.DevTools.Cli/Tedd.Commodore.DevTools.Cli.csproj -c Release -r win-x64 --self-contained true -p:DebugType=none -o publish/c64dev-win-x64
       - name: Unity package (netstandard2.1 DLLs)
         shell: pwsh
         run: |
@@ -79,10 +81,12 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item README.md, LICENSE publish/win-x64/
           Copy-Item README.md, LICENSE publish/sdl-win-x64/
-          Compress-Archive -Path publish/win-x64/* -DestinationPath dist/Tedd.CommodoreEmulator-win-x64.zip
-          Compress-Archive -Path publish/sdl-win-x64/* -DestinationPath dist/Tedd.CommodoreEmulator-sdl-win-x64.zip
+          Copy-Item src/Tedd.Commodore.DevTools.Cli/README.md, LICENSE publish/c64dev-win-x64/
+          Compress-Archive -Path publish/win-x64/* -DestinationPath dist/Tedd.Commodore-win-x64.zip
+          Compress-Archive -Path publish/sdl-win-x64/* -DestinationPath dist/Tedd.Commodore-sdl-win-x64.zip
+          Compress-Archive -Path publish/c64dev-win-x64/* -DestinationPath dist/c64dev-win-x64.zip
           if (Test-Path unity/com.tedd.commodore/Runtime/Plugins/Tedd.Commodore.Emulator.dll) {
-            Compress-Archive -Path unity/com.tedd.commodore -DestinationPath dist/Tedd.CommodoreEmulator-unity-package.zip
+            Compress-Archive -Path unity/com.tedd.commodore -DestinationPath dist/Tedd.Commodore-unity-package.zip
           }
           Get-ChildItem dist
       - uses: actions/upload-artifact@v4
@@ -98,10 +102,11 @@ jobs:
           body: |
             Automated build of commit ${{ github.sha }}.
 
-            * `Tedd.CommodoreEmulator-win-x64.zip` - Windows desktop emulator (WPF). Put your ROM images in a `roms` folder next to the exe (see README).
-            * `Tedd.CommodoreEmulator-maui-win-x64.zip` - the same desktop emulator on .NET MAUI.
-            * `Tedd.CommodoreEmulator-sdl-win-x64.zip` / `Tedd.CommodoreEmulator-sdl-linux-x64.tar.gz` - SDL2 front-end.
-            * `Tedd.CommodoreEmulator-unity-package.zip` - Unity (UPM) package with the netstandard2.1 assemblies.
+            * `Tedd.Commodore-win-x64.zip` - Windows desktop emulator (WPF). Put your ROM images in a `roms` folder next to the exe (see README).
+            * `Tedd.Commodore-maui-win-x64.zip` - the same desktop emulator on .NET MAUI.
+            * `Tedd.Commodore-sdl-win-x64.zip` / `Tedd.Commodore-sdl-linux-x64.tar.gz` - SDL2 front-end.
+            * `c64dev-win-x64.zip` / `c64dev-linux-x64.tar.gz` - headless C64/C128 with a debugger and MCP server for AI agents; self-contained, no .NET installation necessary. The web site links to these names (llms.txt, ai.html).
+            * `Tedd.Commodore-unity-package.zip` - Unity (UPM) package with the netstandard2.1 assemblies.
             * `Tedd.Commodore.Emulator/Hosting/Embedding.*.nupkg` - core emulator, hosting contracts and BYO-surface embedding library (see src/Tedd.Commodore.Embedding/README.md).
             * `Tedd.Commodore.Video.Avalonia/Maui/Vulkan/OpenGL/Sdl.*.nupkg` - modular video rendering target packages.
             * `Tedd.Commodore.Audio.WaveOut/NAudio/Sdl.*.nupkg` - modular audio output packages.
@@ -132,7 +137,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item README.md, LICENSE publish/maui-win-x64/
-          Compress-Archive -Path publish/maui-win-x64/* -DestinationPath dist/Tedd.CommodoreEmulator-maui-win-x64.zip
+          Compress-Archive -Path publish/maui-win-x64/* -DestinationPath dist/Tedd.Commodore-maui-win-x64.zip
           Get-ChildItem dist
       - uses: actions/upload-artifact@v4
         with:
@@ -181,11 +186,15 @@ jobs:
           dotnet-quality: preview
       - name: Publish
         run: dotnet publish src/Tedd.Commodore.Sdl/Tedd.Commodore.Sdl.csproj -c Release -r linux-x64 --self-contained true -p:DebugType=none -o publish/sdl-linux-x64
+      - name: Publish c64dev (Linux, self-contained)
+        run: dotnet publish src/Tedd.Commodore.DevTools.Cli/Tedd.Commodore.DevTools.Cli.csproj -c Release -r linux-x64 --self-contained true -p:DebugType=none -o publish/c64dev-linux-x64
       - name: Package
         run: |
           mkdir -p dist
           cp README.md LICENSE publish/sdl-linux-x64/
-          tar -C publish -czf dist/Tedd.CommodoreEmulator-sdl-linux-x64.tar.gz sdl-linux-x64
+          tar -C publish -czf dist/Tedd.Commodore-sdl-linux-x64.tar.gz sdl-linux-x64
+          cp src/Tedd.Commodore.DevTools.Cli/README.md LICENSE publish/c64dev-linux-x64/
+          tar -C publish -czf dist/c64dev-linux-x64.tar.gz c64dev-linux-x64
       - uses: actions/upload-artifact@v4
         with:
           name: linux-builds
