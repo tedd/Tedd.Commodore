@@ -1,12 +1,5 @@
 /* Tedd.Commodore web - plain CSS, dark theme, no frameworks */
 
-/* The boot screen's font: "C-64" by Jamie Cross, CC0 (fonts/C-64/license.txt), preloaded by index.html */
-@font-face {
-    font-family: "C-64";
-    src: url("../fonts/C-64/c-64.ttf") format("truetype");
-    font-display: block;
-}
-
 :root {
     --bg: #0f1216;
     --bg-2: #161b22;
@@ -268,24 +261,15 @@ select { padding: 0.15rem 0.3rem; }
 
 /* ---------- boot screen (before Blazor starts) */
 
-.boot { min-height: 70vh; display: flex; align-items: center; justify-content: center; padding: 2rem; }
-.boot-screen {
-    background: var(--c64-blue);
-    border: 24px solid var(--c64-lblue);
-    color: var(--c64-lblue);
-    font-family: "C-64", var(--mono);
-    /* The C-64 font is wider than a monospace one: both lines (the longer is about 43em) fit in 44em, and the
-       font shrinks with the window so they keep fitting (11rem = the paddings and borders around the text). */
-    font-size: clamp(8px, calc((100vw - 11rem) / 44), 15px);
-    padding: 1.5rem 2rem;
-    width: min(100%, calc(44em + 4rem + 48px));
-    text-transform: uppercase;
-}
-.boot-screen p { margin: 0; color: #a8a0e0; }
+.boot { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.8rem; padding: 1rem; }
+/* 384 x 272 pixels of a PAL VIC-II, each 59/63 as wide as it is high, as large as the window permits */
+.boot-screen { display: block; aspect-ratio: 22656 / 17136; width: min(100%, 900px, calc((100vh - 5rem) * 22656 / 17136)); height: auto; }
+.boot-progress { margin: 0; color: var(--muted); font-size: 0.9rem; }
 /* Blazor publishes the download progress as CSS variables on <html> */
 .boot-progress-text::after { content: " " var(--blazor-load-percentage-text, ""); }
-.blink { animation: blink 1s steps(2, start) infinite; }
-@keyframes blink { to { visibility: hidden; } }
+/* The KERNAL inverts the cursor every 20 interrupts of 1/60 s */
+.boot-cursor { animation: boot-cursor 0.6667s step-end infinite; }
+@keyframes boot-cursor { 50% { visibility: hidden; } }
 
 #blazor-error-ui {
     background: #3b1d1d;

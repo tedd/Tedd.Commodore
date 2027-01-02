@@ -31,7 +31,7 @@ public static class DemoProgram
     private const int CodeStart = 0x0880;
     private const int ScrollRow = 0x07C0;                  // screen row 24
     private const string ScrollText =
-        "   TEDD.COMMODOREEMULATOR - A CYCLE-EXACT COMMODORE 64 EMULATOR WRITTEN IN C#. " +
+        "   TEDD.COMMODORE - A CYCLE-EXACT COMMODORE 64 EMULATOR WRITTEN IN C#. " +
         "THIS DEMO WAS ASSEMBLED IN YOUR BROWSER A MOMENT AGO AND IS RUNNING ON THE EMULATED 6510: " +
         "RASTER INTERRUPTS, COLOUR BARS, HARDWARE SCROLLING, SPRITES AND A THREE VOICE SID TUNE. " +
         "THE VIC-II, CIA AND SID ARE MODELLED PER CYCLE; THE 6502 CORE IS VERIFIED AGAINST 2.56 MILLION " +
@@ -461,7 +461,7 @@ texts:
 
     private static IEnumerable<(int Row, int Col, int Colour, string Text)> TitleLines()
     {
-        yield return (2, 9, 7, "TEDD.COMMODOREEMULATOR");
+        yield return (2, 13, 7, "TEDD.COMMODORE");
         yield return (4, 5, 1, "CYCLE-EXACT COMMODORE 64 IN C#");
         yield return (6, 2, 15, "6510 + VIC-II + CIA + SID, PER CYCLE");
         yield return (8, 1, 15, "RUNNING IN YOUR BROWSER (BLAZOR WASM)");
